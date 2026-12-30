@@ -2,9 +2,10 @@ namespace bloodtask
 
 /// Parse the units printed by macOS top (physical memory is reported in bytes with suffixes).
 pub fn memory_bytes(value: str) -> Option<f64> {
-    if value.len() < 2 { return .None }
-    let last = value.len() - 1
-    let multiplier: f64 = match value.byte(last) {
+    let cleaned = value.trim().replace(",", "").replace("(", "").replace(")", "").replace(".", "")
+    if cleaned.len() < 2 { return .None }
+    let last = cleaned.len() - 1
+    let multiplier: f64 = match cleaned.byte(last) {
         66 => 1.0
         75 => 1024.0
         77 => 1048576.0
@@ -12,7 +13,7 @@ pub fn memory_bytes(value: str) -> Option<f64> {
         84 => 1099511627776.0
         _ => return .None
     }
-    let n: Option<f64> = try std.num.parse_f64(value[0..last])
+    let n: Option<f64> = try std.num.parse_f64(cleaned[0..last])
     if n is .Some(amount) { return .Some(amount * multiplier) }
     .None
 }
@@ -26,14 +27,112 @@ pub fn physical_memory_percent(line: str) -> Option<f64> {
     .Some(100.0 * used / (used + unused))
 }
 
+priv fn parse_percent_token(token: str) -> Option<f64> {
+    try std.num.parse_f64(token.replace("%", "").replace(",", ""))
+}
+
+priv fn parse_u64_token(token: str) -> Option<u64> {
+    try std.num.parse_u64(token.replace(",", "").replace(".", ""))
+}
+
+priv fn parse_load_token(token: str) -> Option<f64> {
+    try std.num.parse_f64(token.replace(",", ""))
+}
+
+priv fn parse_swap_count(token: str) -> Option<u64> {
+    let parts = token.split("(")
+    if parts.is_empty() { return .None }
+    parse_u64_token(parts[0])
+}
+
+priv fn parse_pair_counter(token: str) -> (Option<u64>, Option<f64>) {
+    let parts = token.replace(",", "").replace(".", "").split("/")
+    if parts.len() < 2 { return (.None, .None) }
+    (parse_u64_token(parts[0]), memory_bytes(parts[1]))
+}
+
+pub fn byte_delta_rate(prev: Option<f64>, curr: Option<f64>, interval_secs: f64) -> f64 {
+    if interval_secs <= 0.0 { return 0.0 }
+    if prev is .Some(before) && curr is .Some(after) && after >= before {
+        return (after - before) / interval_secs
+    }
+    0.0
+}
+
 pub struct Metrics {
     cpu: f64 = 0.0
+    cpu_user: f64 = 0.0
+    cpu_sys: f64 = 0.0
+    cpu_idle: f64 = 100.0
     memory: str = "—"
     memory_percent: Option<f64> = .None
+    mem_used_bytes: Option<f64> = .None
+    mem_wired_bytes: Option<f64> = .None
+    mem_compressed_bytes: Option<f64> = .None
+    mem_unused_bytes: Option<f64> = .None
+    mem_total_bytes: Option<f64> = .None
     load: str = "—"
+    load_1m: Option<f64> = .None
+    load_5m: Option<f64> = .None
+    load_15m: Option<f64> = .None
     threads: str = "—"
+    proc_total: Option<u64> = .None
+    proc_running: Option<u64> = .None
+    proc_sleeping: Option<u64> = .None
+    thread_total: Option<u64> = .None
+    swap_ins: Option<u64> = .None
+    swap_outs: Option<u64> = .None
     network: str = "—"
+    net_packets_in: Option<u64> = .None
+    net_bytes_in: Option<f64> = .None
+    net_packets_out: Option<u64> = .None
+    net_bytes_out: Option<f64> = .None
     disk: str = "—"
+    disk_ops_read: Option<u64> = .None
+    disk_bytes_read: Option<f64> = .None
+    disk_ops_write: Option<u64> = .None
+    disk_bytes_write: Option<f64> = .None
+}
+
+priv fn parse_physmem(mut m: Metrics, body: str) {
+    m.memory = body.clone()
+    m.memory_percent = physical_memory_percent(body)
+    let words = std.text.split_whitespace(body)
+    if words.len() >= 4 {
+        let used = memory_bytes(words[0])
+        let unused = memory_bytes(words[words.len() - 2])
+        m.mem_used_bytes = used
+        m.mem_unused_bytes = unused
+        if used is .Some(u) && unused is .Some(f) && u + f > 0.0 {
+            m.mem_total_bytes = .Some(u + f)
+        }
+    }
+    for i in 1..words.len() {
+        let label = words[i].replace(",", "").replace(")", "")
+        if label == "wired" { m.mem_wired_bytes = memory_bytes(words[i - 1]) }
+        if label == "compressor" { m.mem_compressed_bytes = memory_bytes(words[i - 1]) }
+    }
+}
+
+priv fn parse_processes_line(mut m: Metrics, body: str) {
+    m.threads = body.clone()
+    let words = std.text.split_whitespace(body)
+    for i in 1..words.len() {
+        let label = words[i].replace(",", "").replace(".", "")
+        if label == "total" { m.proc_total = parse_u64_token(words[i - 1]) }
+        if label == "running" { m.proc_running = parse_u64_token(words[i - 1]) }
+        if label == "sleeping" { m.proc_sleeping = parse_u64_token(words[i - 1]) }
+        if label == "threads" { m.thread_total = parse_u64_token(words[i - 1]) }
+    }
+}
+
+priv fn parse_vm_line(mut m: Metrics, body: str) {
+    let words = std.text.split_whitespace(body)
+    for i in 1..words.len() {
+        let label = words[i].replace(",", "").replace(".", "")
+        if label == "swapins" { m.swap_ins = parse_swap_count(words[i - 1]) }
+        if label == "swapouts" { m.swap_outs = parse_swap_count(words[i - 1]) }
+    }
 }
 
 pub fn parse_metrics(raw: str) -> Metrics {
@@ -42,18 +141,62 @@ pub fn parse_metrics(raw: str) -> Metrics {
         if line.starts_with("CPU usage:") {
             let p = std.text.split_whitespace(line)
             if p.len() >= 7 {
-                let idle = std.num.parse_f64(p[6].replace("%", "")) ?? 100.0
-                m.cpu = std.f64.clamp(100.0 - idle, 0.0, 100.0)
+                let user = parse_percent_token(p[2]) ?? 0.0
+                let sys = parse_percent_token(p[4]) ?? 0.0
+                let idle = parse_percent_token(p[6]) ?? 100.0
+                m.cpu_user = std.f64.clamp(user, 0.0, 100.0)
+                m.cpu_sys = std.f64.clamp(sys, 0.0, 100.0)
+                m.cpu_idle = std.f64.clamp(idle, 0.0, 100.0)
+                m.cpu = std.f64.clamp(100.0 - m.cpu_idle, 0.0, 100.0)
             }
         }
         if line.starts_with("PhysMem:") {
-            m.memory = line.replace("PhysMem: ", "").trim()
-            m.memory_percent = physical_memory_percent(m.memory)
+            parse_physmem(mut m, line.replace("PhysMem: ", "").trim())
         }
-        if line.starts_with("Load Avg:") { m.load = line.replace("Load Avg: ", "").trim() }
-        if line.starts_with("Processes:") { m.threads = line.replace("Processes: ", "").trim() }
-        if line.starts_with("Networks:") { m.network = line.replace("Networks: packets: ", "").trim() }
-        if line.starts_with("Disks:") { m.disk = line.replace("Disks: ", "").trim() }
+        if line.starts_with("Load Avg:") {
+            let body = line.replace("Load Avg: ", "").trim()
+            m.load = body.clone()
+            let p = std.text.split_whitespace(body)
+            if p.len() >= 1 { m.load_1m = parse_load_token(p[0]) }
+            if p.len() >= 2 { m.load_5m = parse_load_token(p[1]) }
+            if p.len() >= 3 { m.load_15m = parse_load_token(p[2]) }
+        }
+        if line.starts_with("Processes:") {
+            parse_processes_line(mut m, line.replace("Processes: ", "").trim())
+        }
+        if line.starts_with("VM:") {
+            parse_vm_line(mut m, line.replace("VM: ", "").trim())
+        }
+        if line.starts_with("Networks:") {
+            let body = line.replace("Networks: packets: ", "").trim()
+            m.network = body.clone()
+            let p = std.text.split_whitespace(body)
+            if p.len() >= 2 && p[1].starts_with("in") {
+                let (pkts, bytes) = parse_pair_counter(p[0])
+                m.net_packets_in = pkts
+                m.net_bytes_in = bytes
+            }
+            if p.len() >= 4 && p[3].starts_with("out") {
+                let (pkts, bytes) = parse_pair_counter(p[2])
+                m.net_packets_out = pkts
+                m.net_bytes_out = bytes
+            }
+        }
+        if line.starts_with("Disks:") {
+            let body = line.replace("Disks: ", "").trim()
+            m.disk = body.clone()
+            let p = std.text.split_whitespace(body)
+            if p.len() >= 2 && p[1].starts_with("read") {
+                let (ops, bytes) = parse_pair_counter(p[0])
+                m.disk_ops_read = ops
+                m.disk_bytes_read = bytes
+            }
+            if p.len() >= 4 && p[3].starts_with("written") {
+                let (ops, bytes) = parse_pair_counter(p[2])
+                m.disk_ops_write = ops
+                m.disk_bytes_write = bytes
+            }
+        }
     }
     m
 }
@@ -67,10 +210,45 @@ pub fn percent(n: f64) -> str {
     "${tenths / 10}.${tenths % 10}%"
 }
 
+pub fn format_decimal_2(n: f64) -> str {
+    let hundredths = std.f64.round(std.f64.max(0.0, n) * 100.0).to_u64()
+    let frac = hundredths % 100
+    if frac < 10 { "${hundredths / 100}.0$frac" } else { "${hundredths / 100}.$frac" }
+}
+
 pub fn format_memory(kib: u64) -> str {
     if kib < 1024 { return "$kib KB" }
     let scale: u64 = if kib >= 1048576 { 1048576 } else { 1024 }
     let unit = if kib >= 1048576 { "GB" } else { "MB" }
     let tenths = (kib / scale) * 10 + ((kib % scale) * 10 + scale / 2) / scale
     "${tenths / 10}.${tenths % 10} $unit"
+}
+
+pub fn format_bytes(bytes: f64) -> str {
+    let b = std.f64.max(0.0, bytes)
+    if b < 1024.0 { return "${std.f64.round(b).to_u64()} B" }
+    if b < 1048576.0 {
+        let tenths = std.f64.round(b / 1024.0 * 10.0).to_u64()
+        return "${tenths / 10}.${tenths % 10} KB"
+    }
+    if b < 1073741824.0 {
+        let tenths = std.f64.round(b / 1048576.0 * 10.0).to_u64()
+        return "${tenths / 10}.${tenths % 10} MB"
+    }
+    let tenths = std.f64.round(b / 1073741824.0 * 10.0).to_u64()
+    "${tenths / 10}.${tenths % 10} GB"
+}
+
+pub fn format_rate(bytes_per_sec: f64) -> str {
+    "${format_bytes(bytes_per_sec)}/s"
+}
+
+pub fn format_count(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    if n < 1000000 {
+        let tenths = (n * 10 + 500) / 1000
+        return "${tenths / 10}.${tenths % 10}K"
+    }
+    let tenths = (n * 10 + 500000) / 1000000
+    "${tenths / 10}.${tenths % 10}M"
 }
