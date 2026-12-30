@@ -1,0 +1,19 @@
+namespace bloodtask
+
+priv fn shell(_s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window(ui.app.MAIN, "BloodTask — Process Manager", 820.0, 660.0)
+    sh.every("refresh", std.time.seconds(3), .Tick)
+    sh.on_close(.Quit)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State {}
+        s.user = (command("/usr/bin/id", ["-un"]) ?? "").trim()
+        refresh(mut s)
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        while r.next(mut s, shell, draw, { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {}
+        0
+    }
+}

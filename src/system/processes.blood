@@ -1,0 +1,167 @@
+namespace bloodtask
+
+pub struct Process {
+    pid: u64
+    parent: u64
+    user: str
+    cpu: f64
+    memory: f64
+    rss: u64
+    status: str
+    started: str
+    path: str
+}
+
+pub fn Process.name(p: Process) -> str {
+    let parts = p.path.split("/")
+    if parts.is_empty() { return p.path.clone() }
+    parts[parts.len() - 1].clone()
+}
+
+/// Use the outer application bundle for helper processes, so related processes share an icon.
+pub fn Process.app_bundle(p: Process) -> Option<str> {
+    if !p.path.starts_with("/") { return .None }
+    let lower = std.text.ascii_lower_str(p.path)
+    let end = lower.find(".app/") catch { NotFound => return .None }
+    .Some(p.path[0..end + 4].clone())
+}
+
+pub fn Process.identity(p: Process) -> str { "${p.pid}:${p.started}:${p.path}" }
+
+pub fn parse_process(line: str) -> Process fails { std.Malformed, std.Overflow } {
+    let cols = std.text.split_whitespace(line)
+    if cols.len() < 13 { fail std.Malformed { at: 0 } }
+    let started = std.text.join(cols.slice(7, 12), " ")
+    let at: u64 = 0
+    for _i in 0..12 {
+        while at < line.len() && std.text.is_ascii_space(line.byte(at)) { at += 1 }
+        while at < line.len() && !std.text.is_ascii_space(line.byte(at)) { at += 1 }
+    }
+    let path = line[at..line.len()].trim()
+    Process {
+        pid: std.num.parse_u64(cols[0])?,
+        parent: std.num.parse_u64(cols[1])?,
+        user: cols[2].clone(),
+        cpu: std.num.parse_f64(cols[3])?,
+        memory: std.num.parse_f64(cols[4])?,
+        rss: std.num.parse_u64(cols[5])?,
+        status: cols[6].clone(),
+        started: move started,
+        path: move path
+    }
+}
+
+pub fn parse_processes(raw: str) -> Vec<Process> {
+    let rows: Vec<Process> = []
+    for line in raw.lines() {
+        let r: Option<Process> = try parse_process(line)
+        if move r is .Some(p) { rows.push(move p) }
+    }
+    move rows
+}
+
+pub fn command(program: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command(program)
+    cmd.args = move args
+    cmd.env = .Some(["LC_ALL=C", "LANG=C"])
+    cmd.timeout_ns = 2000000000
+    std.sys.Process.run(cmd)?.stdout
+}
+
+pub fn snapshot() -> Vec<Process> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    parse_processes(command("/bin/ps", ["-ww", "-axo", "pid=,ppid=,user=,%cpu=,%mem=,rss=,state=,lstart=,comm="])?)
+}
+
+@derive(Copy, Eq)
+pub enum Sort { Name, Pid, User, Cpu, Memory, Rss }
+
+pub fn compare(a: Process, b: Process, sort: Sort) -> Ordering {
+    match sort {
+        .Name => std.text.ascii_lower_str(a.name()).cmp(std.text.ascii_lower_str(b.name()))
+        .Pid => a.pid.cmp(b.pid)
+        .User => a.user.cmp(b.user)
+        .Cpu => if a.cpu < b.cpu { .Less } else if a.cpu > b.cpu { .Greater } else { .Equal }
+        .Memory => if a.memory < b.memory { .Less } else if a.memory > b.memory { .Greater } else { .Equal }
+        .Rss => a.rss.cmp(b.rss)
+    }
+}
+
+pub fn visible(rows: Vec<Process>, query: str, owner: str, sort: Sort, descending: bool) -> Vec<Process> {
+    let result: Vec<Process> = []
+    let q = std.text.ascii_lower_str(query.trim())
+    for p in rows {
+        if !owner.is_empty() && p.user != owner { continue }
+        if q.is_empty() || std.text.ascii_lower_str(p.path).contains(q) || std.text.ascii_lower_str(p.user).contains(q) || "${p.pid}".contains(q) {
+            result.push(p.clone())
+        }
+    }
+    result.sort_by { a, b =>
+        if descending { compare(b, a, sort) } else { compare(a, b, sort) }
+    }
+    move result
+}
+
+/// One top-level application or standalone executable in the process list.
+pub struct ProcessGroup {
+    bundle: str = ""
+    name: str
+    members: Vec<Process> = []
+    rss: u64 = 0
+    cpu: f64 = 0.0
+    memory: f64 = 0.0
+    pid: u64
+    user: str
+}
+
+priv fn ProcessGroup.add(mut group: ProcessGroup, p: Process) {
+    group.rss += p.rss
+    group.cpu += p.cpu
+    group.memory += p.memory
+    group.pid = std.num.min(group.pid, p.pid)
+    group.members.push(p.clone())
+}
+
+priv fn bundle_name(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1]
+    name[0..name.len() - 4].clone()
+}
+
+priv fn compare_group(a: ProcessGroup, b: ProcessGroup, sort: Sort) -> Ordering {
+    match sort {
+        .Name => std.text.ascii_lower_str(a.name).cmp(std.text.ascii_lower_str(b.name))
+        .Pid => a.pid.cmp(b.pid)
+        .User => a.user.cmp(b.user)
+        .Cpu => if a.cpu < b.cpu { .Less } else if a.cpu > b.cpu { .Greater } else { .Equal }
+        .Memory => if a.memory < b.memory { .Less } else if a.memory > b.memory { .Greater } else { .Equal }
+        .Rss => a.rss.cmp(b.rss)
+    }
+}
+
+/// Aggregate only the processes that passed the active search and ownership filters.
+/// Independent executables remain individual rows even if their names match.
+pub fn grouped(rows: Vec<Process>, sort: Sort, descending: bool) -> Vec<ProcessGroup> {
+    let groups: Vec<ProcessGroup> = []
+    let index = Map.new<str, u64>()
+    for p in rows {
+        if p.app_bundle() is .Some(bundle) {
+            if index.lookup(bundle) is .Some(i) {
+                groups[i].add(p)
+            } else {
+                let g = ProcessGroup { bundle: bundle.clone(), name: bundle_name(bundle), pid: p.pid, user: p.user.clone() }
+                g.add(p)
+                index.insert(move bundle, groups.len())
+                groups.push(move g)
+            }
+        } else {
+            let g = ProcessGroup { name: p.name(), pid: p.pid, user: p.user.clone() }
+            g.add(p)
+            groups.push(move g)
+        }
+    }
+    groups.sort_by { a, b =>
+        let order = if descending { compare_group(b, a, sort) } else { compare_group(a, b, sort) }
+        if order == .Equal { a.pid.cmp(b.pid) } else { order }
+    }
+    move groups
+}

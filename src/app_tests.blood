@@ -1,0 +1,20 @@
+namespace bloodtask
+
+test "termination requests require confirmation and can be cancelled" {
+    provide { std.sys.Process.Test } {
+        let s = State {}
+        let cmds = ui.Cmds.new<Msg>()
+        let initial_status = s.status.clone()
+        update(mut s, .AskSignal(SignalRequest { description: "test", target: .Process("42:test") }), mut cmds)
+        assert s.pending.is_some()
+        assert s.status == initial_status
+        update(mut s, .ChooseSignal(.Suspend), mut cmds)
+        assert s.pending.is_some()
+        if s.pending is .Some(request) { assert request.action == .Suspend }
+        assert s.status == initial_status
+        update(mut s, .CancelSignal, mut cmds)
+        assert s.pending.is_none()
+        update(mut s, .ConfirmSignal, mut cmds)
+        assert s.status == initial_status
+    }
+}

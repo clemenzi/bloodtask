@@ -1,0 +1,20 @@
+namespace bloodtask
+
+test "system metrics" {
+    let m = parse_metrics("CPU usage: 2.33% user, 7.25% sys, 90.41% idle\nPhysMem: 31G used, 16G unused.\nLoad Avg: 2.31, 2.67, 2.56")
+    assert percent(m.cpu) == "9.6%"
+    assert m.memory == "31G used, 16G unused."
+}
+
+test "physical memory chart parses top units" {
+    let value = physical_memory_percent("31G used (3804M wired, 0B compressor), 16G unused.") ?? 0.0
+    assert percent(value) == "66.0%"
+    assert physical_memory_percent("512M used, 512M unused.") == .Some(50.0)
+    assert physical_memory_percent("unavailable").is_none()
+}
+
+test "group memory formatting uses readable units" {
+    assert format_memory(512) == "512 KB"
+    assert format_memory(1048576) == "1.0 GB"
+    assert format_memory(4096) == "4.0 MB"
+}

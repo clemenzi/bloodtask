@@ -1,0 +1,94 @@
+namespace bloodtask
+
+/// A fixed 0–100% chart with a gradient area and a precise line at each sampled value.
+priv fn paint_history(mut c: ui.canvas.Ctx, samples: Vec<Option<f64>>, color: ui.Color) {
+    let w = c.bounds.w - 6.0
+    let h = c.bounds.h - 6.0
+    let grid = ui.canvas.StrokeStyle { width: 0.75, ink: ui.Theme.dark().border }
+    for i in 0..3 {
+        let y = 3.0 + h * i.to_f32() / 2.0
+        c.line(ui.canvas.Pt.new(3.0, y), ui.canvas.Pt.new(3.0 + w, y), grid)
+    }
+    for i in 0..7 {
+        let x = 3.0 + w * i.to_f32() / 6.0
+        c.line(ui.canvas.Pt.new(x, 3.0), ui.canvas.Pt.new(x, h + 3.0), grid)
+    }
+    let top = color.with_alpha(0.20)
+    let bottom = color.with_alpha(0.015)
+    let stroke = ui.canvas.StrokeStyle { width: 1.8, ink: color, caps: ui.CAP_ROUND }
+    let offset = 60 - samples.len()
+    let last: Option<ui.canvas.Pt> = .None
+    for i in 0..samples.len() {
+        if samples[i] is .Some(value) {
+            let x = 3.0 + w * (offset + i).to_f32() / 59.0
+            let y = 3.0 + h * (1.0 - std.f64.clamp(value, 0.0, 100.0).to_f32() / 100.0)
+            let point = ui.canvas.Pt.new(x, y)
+            if last is .Some(prev) {
+                let a = ui.canvas.Pt.new(prev.x, h + 3.0)
+                let b = ui.canvas.Pt.new(point.x, h + 3.0)
+                c.tri(prev, point, b, top, top, bottom, 0)
+                c.tri(prev, b, a, top, bottom, bottom, 0)
+                c.line(prev, point, stroke)
+            }
+            last = .Some(point)
+        } else {
+            last = .None
+        }
+    }
+    if last is .Some(point) {
+        c.line(ui.canvas.Pt.new(point.x - 0.1, point.y), point, ui.canvas.StrokeStyle { width: 4.5, ink: color, caps: ui.CAP_ROUND })
+    }
+}
+
+priv fn history_chart(mut v: ui.View<Msg>, key: str, title: str, value: str, samples: Vec<Option<f64>>, color: ui.Color) {
+    let width = std.f32.max(70.0, v.width() - 32.0 - 20.0 - 42.0)
+    ui.kit.card(mut v, key, 10.0, 8.0, 8.0, .Dark) { mut v =>
+        v.row("heading", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            ui.kit.section_heading(mut v, "name", title, .Dark)
+            v.text("value", value, ui.StyleId.none())
+        }
+        v.row("plot", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.canvas_static("area", ui.Size { w: width, h: 112.0 }, { mut c => paint_history(mut c, samples, color) })
+            v.decorative()
+            v.col("axis", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 112.0 }, justify: .SpaceBetween, align: .End }) { mut v =>
+                ui.kit.section_heading(mut v, "high", "100%", .Dark)
+                ui.kit.section_heading(mut v, "mid", "50%", .Dark)
+                ui.kit.section_heading(mut v, "low", "0%", .Dark)
+            }
+        }
+    }
+}
+
+priv fn detail_stat(mut v: ui.View<Msg>, key: str, title: str, value: str) {
+    v.row(key, ui.Box { align: .Center, gap: 12.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        cell(mut v, "label", title, .Fixed { pt: 104.0 })
+        cell(mut v, "value", value, .Fill)
+    }
+}
+
+priv fn performance(s: State, mut v: ui.View<Msg>) {
+    let cpu: Vec<Option<f64>> = []
+    let memory: Vec<Option<f64>> = []
+    for sample in s.history {
+        cpu.push(.Some(sample.cpu))
+        memory.push(sample.memory)
+    }
+    let cpu_value = if s.metrics_ok { percent(s.metrics.cpu) } else { "—" }
+    let mem_value = if s.metrics_ok && s.metrics.memory_percent.is_some() {
+        "${memory_used(s)} · ${percent(s.metrics.memory_percent ?? 0.0)}"
+    } else { "—" }
+    v.scroll("performance", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        history_chart(mut v, "cpu", "CPU", cpu_value, cpu, ui.Theme.dark().accent)
+        history_chart(mut v, "memory", "Memory", mem_value, memory, ui.Theme.dark().muted)
+        v.row("time", ui.Box { justify: .SpaceBetween, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            ui.kit.section_heading(mut v, "ago", "3 min ago", .Dark)
+            ui.kit.section_heading(mut v, "now", "Now", .Dark)
+        }
+        ui.kit.divider_h(mut v, "rule", .Dark)
+        detail_stat(mut v, "load", "Load averages", s.metrics.load)
+        detail_stat(mut v, "threads", "Processes", s.metrics.threads)
+        detail_stat(mut v, "net", "Network totals", s.metrics.network)
+        detail_stat(mut v, "disk", "Disk totals", s.metrics.disk)
+        if !s.metrics_ok { v.text("error", "Latest system metrics unavailable", ui.StyleId.none()) }
+    }
+}

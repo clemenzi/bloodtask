@@ -1,0 +1,76 @@
+namespace bloodtask
+
+/// Parse the units printed by macOS top (physical memory is reported in bytes with suffixes).
+pub fn memory_bytes(value: str) -> Option<f64> {
+    if value.len() < 2 { return .None }
+    let last = value.len() - 1
+    let multiplier: f64 = match value.byte(last) {
+        66 => 1.0
+        75 => 1024.0
+        77 => 1048576.0
+        71 => 1073741824.0
+        84 => 1099511627776.0
+        _ => return .None
+    }
+    let n: Option<f64> = try std.num.parse_f64(value[0..last])
+    if n is .Some(amount) { return .Some(amount * multiplier) }
+    .None
+}
+
+pub fn physical_memory_percent(line: str) -> Option<f64> {
+    let words = std.text.split_whitespace(line)
+    if words.len() < 4 { return .None }
+    let .Some(used) = memory_bytes(words[0]) else { return .None }
+    let .Some(unused) = memory_bytes(words[words.len() - 2]) else { return .None }
+    if used < 0.0 || unused < 0.0 || used + unused <= 0.0 { return .None }
+    .Some(100.0 * used / (used + unused))
+}
+
+pub struct Metrics {
+    cpu: f64 = 0.0
+    memory: str = "—"
+    memory_percent: Option<f64> = .None
+    load: str = "—"
+    threads: str = "—"
+    network: str = "—"
+    disk: str = "—"
+}
+
+pub fn parse_metrics(raw: str) -> Metrics {
+    let m = Metrics {}
+    for line in raw.lines() {
+        if line.starts_with("CPU usage:") {
+            let p = std.text.split_whitespace(line)
+            if p.len() >= 7 {
+                let idle = std.num.parse_f64(p[6].replace("%", "")) ?? 100.0
+                m.cpu = std.f64.clamp(100.0 - idle, 0.0, 100.0)
+            }
+        }
+        if line.starts_with("PhysMem:") {
+            m.memory = line.replace("PhysMem: ", "").trim()
+            m.memory_percent = physical_memory_percent(m.memory)
+        }
+        if line.starts_with("Load Avg:") { m.load = line.replace("Load Avg: ", "").trim() }
+        if line.starts_with("Processes:") { m.threads = line.replace("Processes: ", "").trim() }
+        if line.starts_with("Networks:") { m.network = line.replace("Networks: packets: ", "").trim() }
+        if line.starts_with("Disks:") { m.disk = line.replace("Disks: ", "").trim() }
+    }
+    m
+}
+
+pub fn sample_metrics() -> Metrics needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    parse_metrics(command("/usr/bin/top", ["-l", "1", "-n", "0"])?)
+}
+
+pub fn percent(n: f64) -> str {
+    let tenths = std.f64.round(std.f64.max(0.0, n) * 10.0).to_u64()
+    "${tenths / 10}.${tenths % 10}%"
+}
+
+pub fn format_memory(kib: u64) -> str {
+    if kib < 1024 { return "$kib KB" }
+    let scale: u64 = if kib >= 1048576 { 1048576 } else { 1024 }
+    let unit = if kib >= 1048576 { "GB" } else { "MB" }
+    let tenths = (kib / scale) * 10 + ((kib % scale) * 10 + scale / 2) / scale
+    "${tenths / 10}.${tenths % 10} $unit"
+}

@@ -1,0 +1,116 @@
+namespace bloodtask
+
+priv fn process_icon(mut v: ui.View<Msg>, p: Process, size: f32) {
+    if p.app_bundle() is .Some(path) {
+        v.icon("icon", path, ui.Size { w: size, h: size }, ui.IconSpec { kind: .File, tint: .Native {} })
+        v.decorative()
+    } else {
+        let symbol = if p.user == "root" || p.user.starts_with("_") { "gearshape.fill" } else { "terminal.fill" }
+        v.system_symbol("icon", symbol, size, size * 0.65, ui.FACE_REGULAR, .StyleInk)
+        v.decorative()
+    }
+}
+
+priv fn header_cell(mut v: ui.View<Msg>, s: State, key: str, title: str, w: ui.Sizing, sort: Sort) {
+    let arrow = if s.sort == sort { if s.descending { " ↓" } else { " ↑" } } else { "" }
+    v.button_box(key, "$title$arrow", w, .Fixed { pt: 30.0 }, ui.StyleId.none(), .SortBy(sort))
+}
+
+priv fn row_values(mut v: ui.View<Msg>, rss: u64, cpu: f64, pid: str) {
+    cell(mut v, "rss", format_memory(rss), .Fixed { pt: 104.0 })
+    cell(mut v, "cpu", percent(cpu), .Fixed { pt: 84.0 })
+    cell(mut v, "pid", pid, .Fixed { pt: 74.0 })
+}
+
+priv fn action_button(mut v: ui.View<Msg>, description: str, move target: Option<SignalTarget>) {
+    if move target is .Some(action) {
+        v.row("action-slot", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+            ui.kit.button(mut v, "actions", "⋯", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .AskSignal(SignalRequest {
+                description: description.clone(), target: move action
+            }))
+            v.describe_label("Actions for $description")
+        }
+    } else {
+        v.spacer("action-space", .Fixed { pt: 32.0 }, .Fixed { pt: 26.0 })
+    }
+}
+
+priv fn process_row(s: State, mut v: ui.View<Msg>, p: Process, child: bool) {
+    v.row_ix(p.pid, ui.Box { h: .Fixed { pt: if child { 32.0 } else { 36.0 } }, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
+        v.row("name", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
+            if child {
+                v.spacer("indent", .Fixed { pt: 31.0 }, .Fixed { pt: 1.0 })
+                v.system_symbol("branch", "arrow.turn.down.right", 12.0, 10.0, ui.FACE_REGULAR, .StyleInk)
+                v.decorative()
+                cell(mut v, "name", p.name(), .Fill)
+            } else {
+                v.spacer("indent", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
+                process_icon(mut v, p, 25.0)
+                cell(mut v, "name", p.name(), .Fill)
+            }
+        }
+        row_values(mut v, p.rss, p.cpu, "${p.pid}")
+        let target: Option<SignalTarget> = if can_signal(p, s.user) { .Some(.Process(p.identity())) } else { .None }
+        action_button(mut v, "${p.name()} (PID ${p.pid})", move target)
+    }
+}
+
+priv fn group_row(s: State, mut v: ui.View<Msg>, g: ProcessGroup, open: bool) {
+    v.row("app:${g.bundle}", ui.Box { h: .Fixed { pt: 38.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
+        v.row("group-contents", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            v.on_click(.ToggleGroup(g.bundle.clone()))
+            v.row("name", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
+                v.system_symbol("chevron", if open { "chevron.down" } else { "chevron.right" }, 12.0, 10.0, ui.FACE_MEDIUM, .StyleInk)
+                v.decorative()
+                process_icon(mut v, g.members[0], 25.0)
+                v.text("app", g.name, ui.StyleId.none())
+                ui.kit.section_heading(mut v, "count", "${g.members.len()}", .Dark)
+            }
+            row_values(mut v, g.rss, g.cpu, "—")
+        }
+        action_button(mut v, "All owned processes of ${g.name}", g.signal_target(s.user))
+    }
+}
+
+priv fn process_table(s: State, mut v: ui.View<Msg>) {
+    let owner = if s.mine { s.user.clone() } else { "" }
+    let rows = visible(s.rows, s.search.value, owner, s.sort, s.descending)
+    let groups = grouped(rows, s.sort, s.descending)
+    v.row("headers", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        header_cell(mut v, s, "name", "Process", .Fill, .Name)
+        header_cell(mut v, s, "rss", "Memory", .Fixed { pt: 104.0 }, .Rss)
+        header_cell(mut v, s, "cpu", "CPU", .Fixed { pt: 84.0 }, .Cpu)
+        header_cell(mut v, s, "pid", "PID", .Fixed { pt: 74.0 }, .Pid)
+        v.spacer("action-heading", .Fixed { pt: 32.0 }, .Fixed { pt: 26.0 })
+    }
+    ui.kit.divider_h(mut v, "header-rule", .Dark)
+    v.scroll("table", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+        if rows.is_empty() { v.text("empty", "No matching processes", ui.StyleId.none()) }
+        for i in 0..groups.len() {
+            let g = groups[i]
+            if g.members.len() > 1 {
+                let open = s.expanded.contains(g.bundle)
+                group_row(s, mut v, g, open)
+                if open {
+                    for p in g.members {
+                        process_row(s, mut v, p, true)
+                    }
+                }
+            } else {
+                let p = g.members[0]
+                process_row(s, mut v, p, false)
+            }
+        }
+    }
+
+    ui.kit.divider_h(mut v, "footer-rule", .Dark)
+    v.row("bottom", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+        let count = if rows.len() == s.rows.len() { "${rows.len()} processes" } else { "${rows.len()} of ${s.rows.len()} processes" }
+        ui.kit.section_heading(mut v, "count", count, .Dark)
+        if !s.status.is_empty() { ui.kit.section_heading(mut v, "status", s.status, .Dark) }
+        v.row("resources", ui.Box { w: .Hug, gap: 14.0, align: .Center }) { mut v =>
+            stat(mut v, "cpu", "CPU", if s.metrics_ok { percent(s.metrics.cpu) } else { "—" })
+            stat(mut v, "memory", "RAM", memory_used(s))
+        }
+    }
+}

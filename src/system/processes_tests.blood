@@ -1,0 +1,41 @@
+namespace bloodtask
+
+test "parses process identity with spaces in executable path" {
+    let p = parse_process("42 1 alice 12.5 0.4 2048 S Wed Dec 30 12:34:56 2026 /Applications/My App.app/My App")?
+    assert p.pid == 42
+    assert p.parent == 1
+    assert p.cpu == 12.5
+    assert p.name() == "My App"
+    assert p.started == "Wed Dec 30 12:34:56 2026"
+}
+
+test "sort and filter" {
+    let rows = parse_processes("42 1 alice 12.5 0.4 2048 S Wed Dec 30 12:34:56 2026 /bin/alpha\n43 1 root 33.2 0.8 4096 R Wed Dec 30 12:34:56 2026 /bin/beta\nbad")
+    assert rows.len() == 2
+    assert visible(rows, "", "", .Cpu, true)[0].pid == 43
+    assert visible(rows, "ALPHA", "", .Name, false).len() == 1
+    assert visible(rows, "", "alice", .Pid, false)[0].pid == 42
+}
+
+test "finds native application icon for nested helper and preserves spaces" {
+    let p = parse_process("42 1 alice 12.5 0.4 2048 S Wed Dec 30 12:34:56 2026 /Applications/My  App.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper")?
+    assert p.app_bundle() == .Some("/Applications/My  App.app")
+    assert p.path.contains("My  App.app")
+    let daemon = parse_process("43 1 root 0.1 0.1 1024 S Wed Dec 30 12:34:56 2026 /usr/libexec/logd")?
+    assert daemon.app_bundle().is_none()
+}
+
+test "group totals sort by combined memory and keep standalone processes separate" {
+    let rows = parse_processes("42 1 alice 8.0 0.4 2048 S Wed Dec 30 12:34:56 2026 /Applications/Alpha.app/Contents/MacOS/Alpha\n43 42 alice 3.5 0.3 4096 S Wed Dec 30 12:34:56 2026 /Applications/Alpha.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper\n44 1 alice 6.0 0.8 5120 R Wed Dec 30 12:34:56 2026 /Applications/Beta.app/Contents/MacOS/Beta\n45 1 alice 0.1 0.1 1024 S Wed Dec 30 12:34:56 2026 /bin/daemon\n46 1 alice 0.1 0.1 1024 S Wed Dec 30 12:34:56 2026 /bin/daemon")
+    let groups = grouped(visible(rows, "", "", .Rss, true), .Rss, true)
+    assert groups.len() == 4
+    assert groups[0].name == "Alpha"
+    assert groups[0].members.len() == 2
+    assert groups[0].rss == 6144
+    assert groups[0].cpu == 11.5
+    assert groups[0].members[0].pid == 43
+    assert groups[1].name == "Beta"
+    let filtered = grouped(visible(rows, "43", "", .Rss, true), .Rss, true)
+    assert filtered.len() == 1
+    assert filtered[0].members[0].pid == 43
+}

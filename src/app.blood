@@ -1,0 +1,124 @@
+namespace bloodtask
+
+@derive(Copy, Eq)
+pub enum Page { Processes, Performance }
+
+@derive(Copy)
+pub struct Sample {
+    cpu: f64
+    memory: Option<f64>
+}
+
+pub struct SignalRequest {
+    description: str
+    target: SignalTarget
+    action: ProcessAction = .Quit
+}
+
+pub struct State {
+    rows: Vec<Process> = []
+    metrics: Metrics = Metrics {}
+    history: Vec<Sample> = []
+    expanded: std.Set<str> = std.Set.new<str>()
+    user: str = ""
+    mine: bool = false
+    search: ui.TextField = ui.TextField {}
+    pending: Option<SignalRequest> = .None
+    sort: Sort = .Rss
+    descending: bool = true
+    page: Page = .Processes
+    status: str = "Waiting for first sample"
+    metrics_ok: bool = false
+}
+
+pub enum Msg {
+    Tick
+    Query(ui.FieldChange)
+    SortBy(Sort)
+    ToggleGroup(str)
+    Scope
+    PageTo(Page)
+    AskSignal(SignalRequest)
+    ChooseSignal(ProcessAction)
+    ConfirmSignal
+    CancelSignal
+    Quit
+}
+
+priv fn refresh(mut s: State) needs { std.sys.Process } {
+    let result: Option<Vec<Process>> = try snapshot()
+    if move result is .Some(rows) {
+        s.rows = move rows
+        s.status = ""
+    } else {
+        s.status = "Process snapshot failed. Check system access."
+    }
+    let metric: Option<Metrics> = try sample_metrics()
+    if move metric is .Some(m) {
+        s.metrics = move m
+        s.metrics_ok = true
+        if s.history.len() >= 60 { s.history = s.history.slice(1, s.history.len()) }
+        s.history.push(Sample { cpu: s.metrics.cpu, memory: s.metrics.memory_percent })
+    } else {
+        s.metrics_ok = false
+    }
+}
+
+priv fn send_signal(mut s: State, target: SignalTarget, action: ProcessAction) needs { std.sys.Process } {
+    let fresh: Option<Vec<Process>> = try snapshot()
+    let .Some(rows) = fresh else {
+        s.status = "Unable to verify process identity."
+        return
+    }
+    let pids = signal_pids(rows, target, s.user)
+    if pids.is_empty() {
+        s.rows = rows.clone()
+        s.status = "Processes exited or changed identity."
+        return
+    }
+    let args: Vec<str> = [action.signal()]
+    for pid in pids { args.push("$pid") }
+    let outcome: Option<str> = try command("/bin/kill", move args)
+    refresh(mut s)
+    s.status = if outcome.is_some() {
+        "${action.title()} sent to ${pids.len()} process(es)"
+    } else {
+        "Some processes could not be signaled."
+    }
+}
+
+priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Process } {
+    match move msg {
+        .Tick => refresh(mut s)
+        .Query(change) => { let _ = s.search.apply_change(change) }
+        .SortBy(sort) => {
+            if s.sort == sort { s.descending = !s.descending } else {
+                s.sort = sort
+                s.descending = sort == .Cpu || sort == .Memory || sort == .Rss
+            }
+        }
+        .ToggleGroup(bundle) => {
+            if s.expanded.contains(bundle) {
+                let _ = s.expanded.remove(bundle)
+            } else {
+                let _ = s.expanded.insert(move bundle)
+            }
+        }
+        .Scope => s.mine = !s.mine
+        .PageTo(p) => s.page = p
+        .AskSignal(request) => {
+            if s.pending.is_none() { s.pending = .Some(move request) }
+        }
+        .ChooseSignal(action) => {
+            if move std.mem.take(mut s.pending) is .Some(request) {
+                request.action = action
+                s.pending = .Some(move request)
+            }
+        }
+        .ConfirmSignal => {
+            if move std.mem.take(mut s.pending) is .Some(request) { send_signal(mut s, request.target, request.action) }
+        }
+        .CancelSignal => s.pending = .None
+        .Quit => cmds.quit()
+    }
+}

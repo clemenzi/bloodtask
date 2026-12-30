@@ -1,0 +1,28 @@
+namespace bloodtask
+
+test "group kill resolves all owned members of the exact app in a fresh snapshot" {
+    let original = parse_processes("42 1 alice 8.0 0.4 2048 S Wed Dec 30 12:34:56 2026 /Applications/Alpha.app/Contents/MacOS/Alpha\n43 42 alice 3.5 0.3 4096 S Wed Dec 30 12:34:56 2026 /Applications/Alpha.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper")
+    let groups = grouped(visible(original, "42", "alice", .Rss, true), .Rss, true)
+    let target = groups[0].signal_target("alice")
+    assert target.is_some()
+    let fresh = parse_processes("42 1 alice 8.0 0.4 2048 S Wed Dec 30 12:34:56 2026 /Applications/Alpha.app/Contents/MacOS/Alpha\n44 42 alice 3.5 0.3 4096 S Wed Dec 30 12:35:56 2026 /Applications/Alpha.app/Contents/MacOS/NewHelper\n45 1 root 6.0 0.8 5120 R Wed Dec 30 12:34:56 2026 /Applications/Alpha.app/Contents/MacOS/RootHelper\n46 1 alice 0.1 0.1 1024 S Wed Dec 30 12:34:56 2026 /Applications/Alpha Copy.app/Contents/MacOS/Alpha\n47 1 alice 0.1 0.1 1024 S Wed Dec 30 12:34:56 2026 /bin/daemon")
+    if target is .Some(action) {
+        let pids = signal_pids(fresh, action, "alice")
+        assert pids == [42, 44]
+        assert signal_pids(fresh.slice(1, fresh.len()), action, "alice").is_empty()
+    }
+    assert signal_pids(fresh, .Process(original[1].identity()), "alice").is_empty()
+    assert signal_pids(fresh, .Process(fresh[2].identity()), "alice").is_empty()
+    assert signal_pids(fresh, .Process(fresh[0].identity()), "alice") == [42]
+}
+
+test "process actions map to distinct POSIX signals" {
+    assert ProcessAction.Quit.signal() == "-TERM"
+    assert ProcessAction.Kill.signal() == "-KILL"
+    assert ProcessAction.Interrupt.signal() == "-INT"
+    assert ProcessAction.Hangup.signal() == "-HUP"
+    assert ProcessAction.Suspend.signal() == "-STOP"
+    assert ProcessAction.Resume.signal() == "-CONT"
+    assert ProcessAction.options().len() == 6
+    assert ProcessAction.Quit.label() == "Quit (SIGTERM)"
+}

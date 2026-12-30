@@ -1,0 +1,17 @@
+# Blood build and cache artifacts
+.blood/
+build/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+
+# Legacy local builds
+/bloodtask
+/BloodTask.app/
+
+# macOS
+.DS_Store

@@ -1,0 +1,19 @@
+namespace bloodtask
+
+priv fn cell(mut v: ui.View<Msg>, key: str, value: str, width: ui.Sizing) {
+    v.text_box(key, value, width, .Fixed { pt: 24.0 }, ui.StyleId.none())
+}
+
+priv fn stat(mut v: ui.View<Msg>, key: str, title: str, value: str) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+        ui.kit.section_heading(mut v, "label", title, .Dark)
+        v.text("value", value, ui.StyleId.none())
+    }
+}
+
+priv fn memory_used(s: State) -> str {
+    if !s.metrics_ok { return "—" }
+    let raw = s.metrics.memory.split(" ").get_cloned(0) ?? ""
+    let .Some(bytes) = memory_bytes(raw) else { return "—" }
+    format_memory((bytes / 1024.0).to_u64())
+}

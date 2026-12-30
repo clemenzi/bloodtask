@@ -1,0 +1,103 @@
+namespace bloodtask
+
+/// Common POSIX signals presented as explicitly named process actions.
+@derive(Copy, Eq)
+pub enum ProcessAction {
+    Quit
+    Kill
+    Interrupt
+    Hangup
+    Suspend
+    Resume
+}
+
+pub fn ProcessAction.options() -> Vec<ProcessAction> {
+    [.Quit, .Kill, .Interrupt, .Hangup, .Suspend, .Resume]
+}
+
+pub fn ProcessAction.signal(action: ProcessAction) -> str {
+    match action {
+        .Quit => "-TERM"
+        .Kill => "-KILL"
+        .Interrupt => "-INT"
+        .Hangup => "-HUP"
+        .Suspend => "-STOP"
+        .Resume => "-CONT"
+    }
+}
+
+pub fn ProcessAction.title(action: ProcessAction) -> str {
+    match action {
+        .Quit => "Quit"
+        .Kill => "Force kill"
+        .Interrupt => "Interrupt"
+        .Hangup => "Hang up"
+        .Suspend => "Suspend"
+        .Resume => "Resume"
+    }
+}
+
+pub fn ProcessAction.label(action: ProcessAction) -> str {
+    let signal = action.signal()
+    "${action.title()} (SIG${signal[1..signal.len()]})"
+}
+
+pub fn ProcessAction.detail(action: ProcessAction) -> str {
+    match action {
+        .Quit => "Request orderly termination with SIGTERM."
+        .Kill => "Terminate immediately. Unsaved data may be lost."
+        .Interrupt => "Send the interrupt signal (like Ctrl-C)."
+        .Hangup => "Send SIGHUP. Depending on the process, it may exit or reload."
+        .Suspend => "Stop execution and keep the processes in memory."
+        .Resume => "Continue execution of suspended processes."
+    }
+}
+
+/// A direct process action retains the identity that was shown when the user clicked.
+pub enum SignalTarget {
+    Process(str)
+    Application { bundle: str, expected: Vec<str> }
+}
+
+pub fn can_signal(p: Process, user: str) -> bool {
+    p.pid > 1 && !user.is_empty() && p.user == user
+}
+
+/// Build an application target from its displayed members. The actual operation includes all
+/// current owned processes of this exact bundle, even helpers hidden by the search filter.
+pub fn ProcessGroup.signal_target(g: ProcessGroup, user: str) -> Option<SignalTarget> {
+    if g.bundle.is_empty() { return .None }
+    let identities: Vec<str> = []
+    for p in g.members {
+        if can_signal(p, user) { identities.push(p.identity()) }
+    }
+    if identities.is_empty() { return .None }
+    .Some(SignalTarget.Application { bundle: g.bundle.clone(), expected: move identities })
+}
+
+/// Resolve the click against a fresh snapshot. A group must still contain at least one of the
+/// original owned process identities before any of its current processes can be signaled.
+pub fn signal_pids(rows: Vec<Process>, target: SignalTarget, user: str) -> Vec<u64> {
+    let pids: Vec<u64> = []
+    match target {
+        .Process(id) => {
+            for p in rows {
+                if can_signal(p, user) && p.identity() == id {
+                    pids.push(p.pid)
+                    break
+                }
+            }
+        }
+        .Application { bundle, expected } => {
+            let matched = false
+            for p in rows {
+                if can_signal(p, user) && p.app_bundle() == .Some(bundle.clone()) {
+                    pids.push(p.pid)
+                    if expected.contains(p.identity()) { matched = true }
+                }
+            }
+            if !matched { pids.clear() }
+        }
+    }
+    move pids
+}

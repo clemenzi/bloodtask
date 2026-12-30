@@ -1,0 +1,38 @@
+namespace bloodtask
+
+priv fn draw(_window: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.col("root", ui.Box { h: .Fill, gap: 9.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 36.0, bottom: 12.0 } }) { mut v =>
+            v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if s.page == .Processes {
+                    ui.kit.field(mut v, "search", "Search processes", s.search, .Dark, { move change => Msg.Query(move change) })
+                    ui.kit.button(mut v, "scope", if s.mine { "My processes" } else { "All users" }, ui.kit.ButtonStyle {}, .Dark, .Scope)
+                    ui.kit.icon_button(mut v, "performance", "Performance", "chart.xyaxis.line", .Md, .Ghost, .Dark, .PageTo(.Performance))
+                } else {
+                    ui.kit.icon_button(mut v, "processes", "Back to processes", "chevron.left", .Md, .Ghost, .Dark, .PageTo(.Processes))
+                    v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+                }
+            }
+            if s.page == .Processes { process_table(s, mut v) } else { performance(s, mut v) }
+        }
+        if s.pending is .Some(request) {
+            ui.kit.dialog(mut v, "process-actions", true, "Process actions", .Dark, .CancelSignal) { mut v =>
+                v.text_box("target", request.description, .Fill, .Hug, ui.StyleId.none())
+                let actions = ProcessAction.options()
+                let labels: Vec<str> = []
+                let selected: u64 = 0
+                for i in 0..actions.len() {
+                    labels.push(actions[i].label())
+                    if actions[i] == request.action { selected = i }
+                }
+                ui.kit.radio_group(mut v, "signals", labels, selected, .Dark, { i => Msg.ChooseSignal(actions[i]) })
+                v.text_box("message", request.action.detail(), .Fill, .Hug, ui.StyleId.none())
+                v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                    ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, .Dark, .CancelSignal)
+                    let kind: ui.kit.ButtonKind = if request.action == .Kill || request.action == .Quit || request.action == .Interrupt || request.action == .Hangup { .Danger } else { .Primary }
+                    ui.kit.button(mut v, "confirm", request.action.title(), ui.kit.ButtonStyle { kind }, .Dark, .ConfirmSignal)
+                }
+            }
+        }
+    }
+}
