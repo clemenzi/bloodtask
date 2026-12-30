@@ -1,27 +1,87 @@
 namespace bloodtask
 
-/// A fixed 0–100% chart with a gradient area and a precise line at each sampled value.
-priv fn paint_history(mut c: ui.canvas.Ctx, samples: Vec<Option<f64>>, color: ui.Color) {
+priv fn color_cpu_sys() -> ui.Color { ui.Color.from_rgb(0xF59E0B, 1.0) }
+priv fn color_memory() -> ui.Color { ui.Color.from_rgb(0x38BDF8, 1.0) }
+priv fn color_compressed() -> ui.Color { ui.Color.from_rgb(0xA78BFA, 1.0) }
+priv fn color_net_in() -> ui.Color { ui.Color.from_rgb(0x34D399, 1.0) }
+priv fn color_net_out() -> ui.Color { ui.Color.from_rgb(0x60A5FA, 1.0) }
+priv fn color_disk_read() -> ui.Color { ui.Color.from_rgb(0x38BDF8, 1.0) }
+priv fn color_disk_write() -> ui.Color { ui.Color.from_rgb(0xFB923C, 1.0) }
+
+priv fn styled_text(mut v: ui.View<Msg>, key: str, value: str, size: f32, face: u8, color: ui.Color, w: ui.Sizing) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(size, face)
+        color: .Some(color)
+    })
+    v.text_box(key, value, w, .Hug, st)
+}
+
+priv fn tabular_text(mut v: ui.View<Msg>, key: str, value: str, size: f32, color: ui.Color, w: ui.Sizing) {
+    let st = v.style(ui.Style {
+        font: ui.Font { size_pt: size, face: ui.FACE_TABULAR_MONO, explicit_face: true, tabular_digits: true }
+        color: .Some(color)
+    })
+    v.text_box(key, value, w, .Hug, st)
+}
+
+priv fn legend_chip(mut v: ui.View<Msg>, key: str, label: str, value: str, color: ui.Color) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+        v.canvas_static("dot", ui.Size { w: 8.0, h: 8.0 }, { mut c =>
+            c.line(ui.canvas.Pt.new(3.9, 4.0), ui.canvas.Pt.new(4.1, 4.0), ui.canvas.StrokeStyle { width: 6.5, ink: color, caps: ui.CAP_ROUND })
+        })
+        v.decorative()
+        styled_text(mut v, "lbl", label, 11.0, ui.FACE_REGULAR, ui.Theme.dark().muted, .Hug)
+        if !value.is_empty() {
+            tabular_text(mut v, "val", value, 11.0, ui.Theme.dark().text, .Hug)
+        }
+    }
+}
+
+priv fn window_span_label(count: u64) -> str {
+    if count <= 1 { return "Just started" }
+    let secs = ((count - 1).to_f64() * SAMPLE_INTERVAL_SECS).to_u64()
+    if secs < 60 { return "${secs}s ago" }
+    let mins = secs / 60
+    let rem = secs % 60
+    if rem == 0 { "${mins} min ago" } else { "${mins}m ${rem}s ago" }
+}
+
+priv fn series_stats(samples: Vec<Option<f64>>) -> (Option<f64>, Option<f64>) {
+    let sum: f64 = 0.0
+    let peak: f64 = 0.0
+    let count: u64 = 0
+    for item in samples {
+        if item is .Some(val) {
+            sum += val
+            if count == 0 || val > peak { peak = val }
+            count += 1
+        }
+    }
+    if count == 0 { return (.None, .None) }
+    (.Some(sum / count.to_f64()), .Some(peak))
+}
+
+priv fn series_max(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    let m: f64 = 0.0
+    for x in a { if x > m { m = x } }
+    for x in b { if x > m { m = x } }
+    m
+}
+
+priv fn paint_series(mut c: ui.canvas.Ctx, samples: Vec<Option<f64>>, max_val: f64, color: ui.Color, fill_alpha: f32) {
     let w = c.bounds.w - 6.0
     let h = c.bounds.h - 6.0
-    let grid = ui.canvas.StrokeStyle { width: 0.75, ink: ui.Theme.dark().border }
-    for i in 0..3 {
-        let y = 3.0 + h * i.to_f32() / 2.0
-        c.line(ui.canvas.Pt.new(3.0, y), ui.canvas.Pt.new(3.0 + w, y), grid)
-    }
-    for i in 0..7 {
-        let x = 3.0 + w * i.to_f32() / 6.0
-        c.line(ui.canvas.Pt.new(x, 3.0), ui.canvas.Pt.new(x, h + 3.0), grid)
-    }
-    let top = color.with_alpha(0.20)
+    if max_val <= 0.0 || w <= 0.0 || h <= 0.0 { return }
+    let top = color.with_alpha(fill_alpha)
     let bottom = color.with_alpha(0.015)
-    let stroke = ui.canvas.StrokeStyle { width: 1.8, ink: color, caps: ui.CAP_ROUND }
+    let stroke = ui.canvas.StrokeStyle { width: 1.75, ink: color, caps: ui.CAP_ROUND }
     let offset = 60 - samples.len()
     let last: Option<ui.canvas.Pt> = .None
     for i in 0..samples.len() {
         if samples[i] is .Some(value) {
+            let ratio = std.f64.clamp(value / max_val, 0.0, 1.0).to_f32()
             let x = 3.0 + w * (offset + i).to_f32() / 59.0
-            let y = 3.0 + h * (1.0 - std.f64.clamp(value, 0.0, 100.0).to_f32() / 100.0)
+            let y = 3.0 + h * (1.0 - ratio)
             let point = ui.canvas.Pt.new(x, y)
             if last is .Some(prev) {
                 let a = ui.canvas.Pt.new(prev.x, h + 3.0)
@@ -40,55 +100,328 @@ priv fn paint_history(mut c: ui.canvas.Ctx, samples: Vec<Option<f64>>, color: ui
     }
 }
 
-priv fn history_chart(mut v: ui.View<Msg>, key: str, title: str, value: str, samples: Vec<Option<f64>>, color: ui.Color) {
-    let width = std.f32.max(70.0, v.width() - 32.0 - 20.0 - 42.0)
-    ui.kit.card(mut v, key, 10.0, 8.0, 8.0, .Dark) { mut v =>
+priv fn paint_grid(mut c: ui.canvas.Ctx, h_lines: u64, v_lines: u64) {
+    let w = c.bounds.w - 6.0
+    let h = c.bounds.h - 6.0
+    let grid = ui.canvas.StrokeStyle { width: 0.75, ink: ui.Theme.dark().border }
+    for i in 0..=h_lines {
+        let y = 3.0 + h * i.to_f32() / h_lines.to_f32()
+        c.line(ui.canvas.Pt.new(3.0, y), ui.canvas.Pt.new(3.0 + w, y), grid)
+    }
+    for i in 0..=v_lines {
+        let x = 3.0 + w * i.to_f32() / v_lines.to_f32()
+        c.line(ui.canvas.Pt.new(x, 3.0), ui.canvas.Pt.new(x, h + 3.0), grid)
+    }
+}
+
+priv fn paint_dual_history(mut c: ui.canvas.Ctx, primary: Vec<Option<f64>>, secondary: Vec<Option<f64>>, max_val: f64, color_a: ui.Color, color_b: ui.Color) {
+    paint_grid(mut c, 2, 6)
+    paint_series(mut c, primary, max_val, color_a, 0.18)
+    paint_series(mut c, secondary, max_val, color_b, 0.22)
+}
+
+priv fn paint_memory_bar(mut c: ui.canvas.Ctx, active: f64, wired: f64, compressed: f64, total: f64) {
+    let w = c.bounds.w
+    let h = c.bounds.h
+    let cy = h / 2.0
+    let track = ui.Theme.dark().subtle.with_alpha(0.28)
+    c.line(ui.canvas.Pt.new(0.0, cy), ui.canvas.Pt.new(w, cy), ui.canvas.StrokeStyle { width: h, ink: track, caps: ui.CAP_ROUND })
+    if total <= 0.0 { return }
+    let x: f32 = 0.0
+    let seg_a = std.f64.clamp(active / total, 0.0, 1.0).to_f32() * w
+    let seg_w = std.f64.clamp(wired / total, 0.0, 1.0).to_f32() * w
+    let seg_c = std.f64.clamp(compressed / total, 0.0, 1.0).to_f32() * w
+    if seg_a > 1.0 {
+        c.line(ui.canvas.Pt.new(x, cy), ui.canvas.Pt.new(x + seg_a, cy), ui.canvas.StrokeStyle { width: h, ink: color_memory() })
+        x += seg_a
+    }
+    if seg_w > 1.0 {
+        c.line(ui.canvas.Pt.new(x, cy), ui.canvas.Pt.new(std.f32.min(w, x + seg_w), cy), ui.canvas.StrokeStyle { width: h, ink: color_cpu_sys() })
+        x += seg_w
+    }
+    if seg_c > 1.0 {
+        c.line(ui.canvas.Pt.new(x, cy), ui.canvas.Pt.new(std.f32.min(w, x + seg_c), cy), ui.canvas.StrokeStyle { width: h, ink: color_compressed() })
+    }
+}
+
+priv struct KpiItem {
+    key: str
+    label: str
+    value: str
+    detail: str
+    meter: Option<f32> = .None
+}
+
+priv fn kpi_card(mut v: ui.View<Msg>, item: KpiItem) {
+    let t = ui.Theme.dark()
+    ui.kit.card(mut v, item.key, 10.0, 4.0, 8.0, .Dark) { mut v =>
+        ui.kit.section_heading(mut v, "label", item.label, .Dark)
+        tabular_text(mut v, "value", item.value, 20.0, t.text, .Fill)
+        if item.meter is .Some(level) {
+            ui.kit.meter(mut v, "meter", level, 0.70, 0.88, 0.0, .Dark)
+        }
+        styled_text(mut v, "detail", item.detail, 11.0, ui.FACE_REGULAR, t.muted, .Fill)
+    }
+}
+
+priv fn kpi_strip(s: State, mut v: ui.View<Msg>) {
+    let cpu_str = if s.metrics_ok { percent(s.metrics.cpu) } else { "—" }
+    let cpu_detail = if s.metrics_ok {
+        "${percent(s.metrics.cpu_user)} usr · ${percent(s.metrics.cpu_sys)} sys"
+    } else { "Waiting for sample" }
+    let cpu_meter: Option<f32> = if s.metrics_ok { .Some((s.metrics.cpu / 100.0).to_f32()) } else { .None }
+
+    let mem_pct = s.metrics.memory_percent
+    let mem_str = if s.metrics_ok && mem_pct.is_some() { percent(mem_pct ?? 0.0) } else { "—" }
+    let mem_detail = if s.metrics_ok && s.metrics.mem_used_bytes is .Some(used) && s.metrics.mem_total_bytes is .Some(total) {
+        "${format_bytes(used)} / ${format_bytes(total)}"
+    } else { "Waiting for sample" }
+    let mem_meter: Option<f32> = if s.metrics_ok && mem_pct is .Some(p) { .Some((p / 100.0).to_f32()) } else { .None }
+
+    let load_str = if s.metrics_ok && s.metrics.load_1m is .Some(l1) { format_decimal_2(l1) } else { "—" }
+    let load_detail = if s.metrics_ok && s.metrics.load_5m is .Some(l5) && s.metrics.load_15m is .Some(l15) {
+        "5m ${format_decimal_2(l5)} · 15m ${format_decimal_2(l15)}"
+    } else { "1m · 5m · 15m avg" }
+
+    let proc_str = if s.metrics_ok && s.metrics.proc_total is .Some(n) { "$n" } else { "—" }
+    let proc_detail = if s.metrics_ok && s.metrics.proc_running is .Some(r) && s.metrics.thread_total is .Some(th) {
+        "$r run · ${format_count(th)} threads"
+    } else { "Processes & threads" }
+
+    v.row("kpi", ui.Box { gap: 8.0, align: .Start }) { mut v =>
+        kpi_card(mut v, KpiItem { key: "cpu", label: "CPU", value: cpu_str, detail: cpu_detail, meter: cpu_meter })
+        kpi_card(mut v, KpiItem { key: "mem", label: "Memory", value: mem_str, detail: mem_detail, meter: mem_meter })
+        kpi_card(mut v, KpiItem { key: "load", label: "Load Avg (1m)", value: load_str, detail: load_detail })
+        kpi_card(mut v, KpiItem { key: "procs", label: "Processes", value: proc_str, detail: proc_detail })
+    }
+}
+
+priv fn cpu_card(s: State, mut v: ui.View<Msg>, plot_w: f32) {
+    let t = ui.Theme.dark()
+    let total: Vec<Option<f64>> = []
+    let sys: Vec<Option<f64>> = []
+    for sample in s.history {
+        total.push(.Some(sample.cpu))
+        sys.push(.Some(sample.cpu_sys))
+    }
+    let (avg, peak) = series_stats(total)
+    let avg_s = if avg is .Some(a) { "Avg ${percent(a)}" } else { "Avg —" }
+    let peak_s = if peak is .Some(p) { "Peak ${percent(p)}" } else { "Peak —" }
+    let cpu_value = if s.metrics_ok { percent(s.metrics.cpu) } else { "—" }
+    ui.kit.card(mut v, "cpu-chart", 10.0, 8.0, 8.0, .Dark) { mut v =>
         v.row("heading", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
-            ui.kit.section_heading(mut v, "name", title, .Dark)
-            v.text("value", value, ui.StyleId.none())
+            v.row("left", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                ui.kit.section_heading(mut v, "name", "CPU Usage", .Dark)
+                legend_chip(mut v, "usr", "User", if s.metrics_ok { percent(s.metrics.cpu_user) } else { "" }, t.accent)
+                legend_chip(mut v, "sys", "System", if s.metrics_ok { percent(s.metrics.cpu_sys) } else { "" }, color_cpu_sys())
+            }
+            v.row("right", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                styled_text(mut v, "stats", "$avg_s · $peak_s", 11.0, ui.FACE_REGULAR, t.muted, .Hug)
+                tabular_text(mut v, "value", cpu_value, 13.0, t.text, .Hug)
+            }
         }
         v.row("plot", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            v.canvas_static("area", ui.Size { w: width, h: 112.0 }, { mut c => paint_history(mut c, samples, color) })
+            v.canvas_static("area", ui.Size { w: plot_w, h: 104.0 }, { mut c =>
+                paint_dual_history(mut c, total, sys, 100.0, t.accent, color_cpu_sys())
+            })
             v.decorative()
-            v.col("axis", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 112.0 }, justify: .SpaceBetween, align: .End }) { mut v =>
+            v.col("axis", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 104.0 }, justify: .SpaceBetween, align: .End }) { mut v =>
                 ui.kit.section_heading(mut v, "high", "100%", .Dark)
                 ui.kit.section_heading(mut v, "mid", "50%", .Dark)
                 ui.kit.section_heading(mut v, "low", "0%", .Dark)
             }
         }
+        v.row("time", ui.Box { justify: .SpaceBetween }) { mut v =>
+            ui.kit.section_heading(mut v, "ago", window_span_label(s.history.len()), .Dark)
+            ui.kit.section_heading(mut v, "now", "Now", .Dark)
+        }
     }
 }
 
-priv fn detail_stat(mut v: ui.View<Msg>, key: str, title: str, value: str) {
-    v.row(key, ui.Box { align: .Center, gap: 12.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-        cell(mut v, "label", title, .Fixed { pt: 104.0 })
-        cell(mut v, "value", value, .Fill)
+priv fn memory_card(s: State, mut v: ui.View<Msg>, plot_w: f32) {
+    let t = ui.Theme.dark()
+    let memory: Vec<Option<f64>> = []
+    for sample in s.history { memory.push(sample.memory) }
+    let (avg, peak) = series_stats(memory)
+    let avg_s = if avg is .Some(a) { "Avg ${percent(a)}" } else { "Avg —" }
+    let peak_s = if peak is .Some(p) { "Peak ${percent(p)}" } else { "Peak —" }
+    let mem_value = if s.metrics_ok && s.metrics.memory_percent.is_some() {
+        "${memory_used(s)} · ${percent(s.metrics.memory_percent ?? 0.0)}"
+    } else { "—" }
+
+    let used_b = s.metrics.mem_used_bytes ?? 0.0
+    let wired_b = s.metrics.mem_wired_bytes ?? 0.0
+    let comp_b = s.metrics.mem_compressed_bytes ?? 0.0
+    let free_b = s.metrics.mem_unused_bytes ?? 0.0
+    let total_b = s.metrics.mem_total_bytes ?? 0.0
+    let active_b = std.f64.max(0.0, used_b - wired_b - comp_b)
+
+    ui.kit.card(mut v, "memory-chart", 10.0, 8.0, 8.0, .Dark) { mut v =>
+        v.row("heading", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            ui.kit.section_heading(mut v, "name", "Memory Usage", .Dark)
+            v.row("right", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                styled_text(mut v, "stats", "$avg_s · $peak_s", 11.0, ui.FACE_REGULAR, t.muted, .Hug)
+                tabular_text(mut v, "value", mem_value, 13.0, t.text, .Hug)
+            }
+        }
+        v.row("plot", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.canvas_static("area", ui.Size { w: plot_w, h: 96.0 }, { mut c =>
+                paint_grid(mut c, 2, 6)
+                paint_series(mut c, memory, 100.0, color_memory(), 0.20)
+            })
+            v.decorative()
+            v.col("axis", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 96.0 }, justify: .SpaceBetween, align: .End }) { mut v =>
+                ui.kit.section_heading(mut v, "high", "100%", .Dark)
+                ui.kit.section_heading(mut v, "mid", "50%", .Dark)
+                ui.kit.section_heading(mut v, "low", "0%", .Dark)
+            }
+        }
+        v.canvas_static("composition", ui.Size { w: plot_w + 42.0, h: 7.0 }, { mut c =>
+            paint_memory_bar(mut c, active_b, wired_b, comp_b, total_b)
+        })
+        v.decorative()
+        v.row("legend", ui.Box { gap: 14.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            legend_chip(mut v, "active", "App", if total_b > 0.0 { format_bytes(active_b) } else { "—" }, color_memory())
+            legend_chip(mut v, "wired", "Wired", if total_b > 0.0 { format_bytes(wired_b) } else { "—" }, color_cpu_sys())
+            legend_chip(mut v, "comp", "Compressed", if total_b > 0.0 { format_bytes(comp_b) } else { "—" }, color_compressed())
+            legend_chip(mut v, "free", "Free", if total_b > 0.0 { format_bytes(free_b) } else { "—" }, t.subtle)
+        }
+    }
+}
+
+priv fn detail_row(mut v: ui.View<Msg>, key: str, title: str, value: str) {
+    let t = ui.Theme.dark()
+    v.row(key, ui.Box { align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+        styled_text(mut v, "label", title, 12.0, ui.FACE_REGULAR, t.muted, .Hug)
+        tabular_text(mut v, "value", value, 12.0, t.text, .Hug)
+    }
+}
+
+priv fn io_card(mut v: ui.View<Msg>, key: str, title: str, label_a: str, rate_a: f64, total_a: str, color_a: ui.Color, series_a: Vec<f64>, label_b: str, rate_b: f64, total_b: str, color_b: ui.Color, series_b: Vec<f64>, plot_w: f32) {
+    let t = ui.Theme.dark()
+    let peak = std.f64.max(1024.0, series_max(series_a, series_b) * 1.15)
+    let opt_a: Vec<Option<f64>> = []
+    let opt_b: Vec<Option<f64>> = []
+    for x in series_a { opt_a.push(.Some(x)) }
+    for x in series_b { opt_b.push(.Some(x)) }
+    ui.kit.card(mut v, key, 10.0, 8.0, 8.0, .Dark) { mut v =>
+        v.row("heading", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            ui.kit.section_heading(mut v, "name", title, .Dark)
+            styled_text(mut v, "scale", "peak ${format_rate(peak)}", 11.0, ui.FACE_REGULAR, t.muted, .Hug)
+        }
+        v.row("rates", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            legend_chip(mut v, "a", label_a, format_rate(rate_a), color_a)
+            legend_chip(mut v, "b", label_b, format_rate(rate_b), color_b)
+        }
+        v.canvas_static("plot", ui.Size { w: plot_w, h: 68.0 }, { mut c =>
+            paint_dual_history(mut c, opt_a, opt_b, peak, color_a, color_b)
+        })
+        v.decorative()
+        ui.kit.divider_h(mut v, "sep", .Dark)
+        detail_row(mut v, "tot-a", "Total $label_a", total_a)
+        detail_row(mut v, "tot-b", "Total $label_b", total_b)
+    }
+}
+
+priv fn io_row(s: State, mut v: ui.View<Msg>, half_plot_w: f32) {
+    let net_in_s: Vec<f64> = []
+    let net_out_s: Vec<f64> = []
+    let disk_r_s: Vec<f64> = []
+    let disk_w_s: Vec<f64> = []
+    for sample in s.history {
+        net_in_s.push(sample.net_in_rate)
+        net_out_s.push(sample.net_out_rate)
+        disk_r_s.push(sample.disk_read_rate)
+        disk_w_s.push(sample.disk_write_rate)
+    }
+    let last_in = if !net_in_s.is_empty() { net_in_s[net_in_s.len() - 1] } else { 0.0 }
+    let last_out = if !net_out_s.is_empty() { net_out_s[net_out_s.len() - 1] } else { 0.0 }
+    let last_read = if !disk_r_s.is_empty() { disk_r_s[disk_r_s.len() - 1] } else { 0.0 }
+    let last_write = if !disk_w_s.is_empty() { disk_w_s[disk_w_s.len() - 1] } else { 0.0 }
+
+    let net_in_total = if s.metrics.net_bytes_in is .Some(b) {
+        if s.metrics.net_packets_in is .Some(p) { "${format_bytes(b)} · ${format_count(p)} pkts" } else { format_bytes(b) }
+    } else { "—" }
+    let net_out_total = if s.metrics.net_bytes_out is .Some(b) {
+        if s.metrics.net_packets_out is .Some(p) { "${format_bytes(b)} · ${format_count(p)} pkts" } else { format_bytes(b) }
+    } else { "—" }
+    let disk_r_total = if s.metrics.disk_bytes_read is .Some(b) {
+        if s.metrics.disk_ops_read is .Some(p) { "${format_bytes(b)} · ${format_count(p)} ops" } else { format_bytes(b) }
+    } else { "—" }
+    let disk_w_total = if s.metrics.disk_bytes_write is .Some(b) {
+        if s.metrics.disk_ops_write is .Some(p) { "${format_bytes(b)} · ${format_count(p)} ops" } else { format_bytes(b) }
+    } else { "—" }
+
+    v.row("io-row", ui.Box { gap: 8.0, align: .Start }) { mut v =>
+        io_card(mut v, "net", "Network", "In", last_in, net_in_total, color_net_in(), net_in_s, "Out", last_out, net_out_total, color_net_out(), net_out_s, half_plot_w)
+        io_card(mut v, "disk", "Disk I/O", "Read", last_read, disk_r_total, color_disk_read(), disk_r_s, "Write", last_write, disk_w_total, color_disk_write(), disk_w_s, half_plot_w)
+    }
+}
+
+priv fn top_processes_card(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let sorted = visible(s.rows, "", "", .Cpu, true)
+    let limit = std.num.min(sorted.len(), 5)
+    ui.kit.card(mut v, "top-procs", 10.0, 6.0, 8.0, .Dark) { mut v =>
+        v.row("heading", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            ui.kit.section_heading(mut v, "name", "Top CPU Processes", .Dark)
+            styled_text(mut v, "cols", "CPU · Memory", 11.0, ui.FACE_REGULAR, t.muted, .Hug)
+        }
+        if limit == 0 {
+            styled_text(mut v, "empty", "Waiting for process snapshot", 12.0, ui.FACE_REGULAR, t.muted, .Fill)
+        } else {
+            for i in 0..limit {
+                let p = sorted[i]
+                v.row("p-$i", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    styled_text(mut v, "name", p.name(), 12.0, ui.FACE_REGULAR, t.text, .Fill)
+                    tabular_text(mut v, "cpu", percent(p.cpu), 11.0, t.text, .Fixed { pt: 46.0 })
+                    tabular_text(mut v, "rss", format_memory(p.rss), 11.0, t.muted, .Fixed { pt: 58.0 })
+                }
+            }
+        }
+    }
+}
+
+priv fn system_details_card(s: State, mut v: ui.View<Msg>) {
+    let load_val = if s.metrics_ok && s.metrics.load_1m is .Some(a) && s.metrics.load_5m is .Some(b) && s.metrics.load_15m is .Some(c) {
+        "${format_decimal_2(a)} · ${format_decimal_2(b)} · ${format_decimal_2(c)}"
+    } else { s.metrics.load }
+    let proc_breakdown = if s.metrics.proc_running is .Some(r) && s.metrics.proc_sleeping is .Some(sl) {
+        "$r running · $sl sleeping"
+    } else { "—" }
+    let threads_val = if s.metrics.thread_total is .Some(th) { "$th total" } else { "—" }
+    let swap_val = if s.metrics.swap_ins is .Some(si) && s.metrics.swap_outs is .Some(so) {
+        "$si in · $so out"
+    } else { "—" }
+    let mem_pressure = if s.metrics.mem_wired_bytes is .Some(w) && s.metrics.mem_compressed_bytes is .Some(c) {
+        "${format_bytes(w)} wired · ${format_bytes(c)} comp."
+    } else { "—" }
+
+    ui.kit.card(mut v, "sys-details", 10.0, 6.0, 8.0, .Dark) { mut v =>
+        ui.kit.section_heading(mut v, "name", "System Details", .Dark)
+        detail_row(mut v, "load", "Load average (1m / 5m / 15m)", load_val)
+        detail_row(mut v, "procs", "Process states", proc_breakdown)
+        detail_row(mut v, "threads", "Kernel threads", threads_val)
+        detail_row(mut v, "mem", "Kernel memory", mem_pressure)
+        detail_row(mut v, "swap", "VM swap events", swap_val)
     }
 }
 
 priv fn performance(s: State, mut v: ui.View<Msg>) {
-    let cpu: Vec<Option<f64>> = []
-    let memory: Vec<Option<f64>> = []
-    for sample in s.history {
-        cpu.push(.Some(sample.cpu))
-        memory.push(sample.memory)
-    }
-    let cpu_value = if s.metrics_ok { percent(s.metrics.cpu) } else { "—" }
-    let mem_value = if s.metrics_ok && s.metrics.memory_percent.is_some() {
-        "${memory_used(s)} · ${percent(s.metrics.memory_percent ?? 0.0)}"
-    } else { "—" }
+    let inner_w = std.f32.max(200.0, v.width() - 32.0 - 20.0)
+    let plot_w = std.f32.max(70.0, inner_w - 42.0)
+    let half_plot_w = std.f32.max(70.0, (v.width() - 32.0 - 8.0) / 2.0 - 20.0)
     v.scroll("performance", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
-        history_chart(mut v, "cpu", "CPU", cpu_value, cpu, ui.Theme.dark().accent)
-        history_chart(mut v, "memory", "Memory", mem_value, memory, ui.Theme.dark().muted)
-        v.row("time", ui.Box { justify: .SpaceBetween, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-            ui.kit.section_heading(mut v, "ago", "3 min ago", .Dark)
-            ui.kit.section_heading(mut v, "now", "Now", .Dark)
+        kpi_strip(s, mut v)
+        cpu_card(s, mut v, plot_w)
+        memory_card(s, mut v, plot_w)
+        io_row(s, mut v, half_plot_w)
+        v.row("details-row", ui.Box { gap: 8.0, align: .Start }) { mut v =>
+            system_details_card(s, mut v)
+            top_processes_card(s, mut v)
         }
-        ui.kit.divider_h(mut v, "rule", .Dark)
-        detail_stat(mut v, "load", "Load averages", s.metrics.load)
-        detail_stat(mut v, "threads", "Processes", s.metrics.threads)
-        detail_stat(mut v, "net", "Network totals", s.metrics.network)
-        detail_stat(mut v, "disk", "Disk totals", s.metrics.disk)
-        if !s.metrics_ok { v.text("error", "Latest system metrics unavailable", ui.StyleId.none()) }
+        if !s.metrics_ok {
+            ui.kit.callout(mut v, "error", .Warn, "Metrics unavailable", "Latest system metrics could not be read from top.", .Dark)
+        }
     }
 }
