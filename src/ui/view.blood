@@ -10,7 +10,20 @@ priv fn draw(_window: ui.app.Main, s: State, mut v: ui.View<Msg>) {
                     ui.kit.icon_button(mut v, "performance", "Performance", "chart.xyaxis.line", .Md, .Ghost, .Dark, .PageTo(.Performance))
                 } else {
                     ui.kit.icon_button(mut v, "processes", "Back to processes", "chevron.left", .Md, .Ghost, .Dark, .PageTo(.Processes))
+                    let title_st = v.style(ui.Style {
+                        font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+                        color: .Some(ui.Theme.dark().text)
+                    })
+                    v.text("page-title", "System Metrics", title_st)
+                    let badge_tone: ui.kit.BadgeTone = if s.metrics_ok { .Ok } else { .Warn }
+                    let badge_label = if s.metrics_ok { "Live" } else { "Offline" }
+                    ui.kit.badge(mut v, "live-badge", badge_label, badge_tone, .Dark)
                     v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+                    let meta_st = v.style(ui.Style {
+                        font: ui.Font.sized(11.0, ui.FACE_REGULAR)
+                        color: .Some(ui.Theme.dark().muted)
+                    })
+                    v.text("sample-info", "${s.history.len()}/60 samples · 3s interval", meta_st)
                 }
             }
             if s.page == .Processes { process_table(s, mut v) } else { performance(s, mut v) }

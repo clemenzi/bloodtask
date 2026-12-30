@@ -3,11 +3,18 @@ namespace bloodtask
 @derive(Copy, Eq)
 pub enum Page { Processes, Performance }
 
-@derive(Copy)
 pub struct Sample {
     cpu: f64
+    cpu_user: f64 = 0.0
+    cpu_sys: f64 = 0.0
     memory: Option<f64>
+    net_in_rate: f64 = 0.0
+    net_out_rate: f64 = 0.0
+    disk_read_rate: f64 = 0.0
+    disk_write_rate: f64 = 0.0
 }
+
+pub const SAMPLE_INTERVAL_SECS: f64 = 3.0
 
 pub struct SignalRequest {
     description: str
@@ -55,10 +62,24 @@ priv fn refresh(mut s: State) needs { std.sys.Process } {
     }
     let metric: Option<Metrics> = try sample_metrics()
     if move metric is .Some(m) {
+        let net_in_rate = byte_delta_rate(s.metrics.net_bytes_in, m.net_bytes_in, SAMPLE_INTERVAL_SECS)
+        let net_out_rate = byte_delta_rate(s.metrics.net_bytes_out, m.net_bytes_out, SAMPLE_INTERVAL_SECS)
+        let disk_read_rate = byte_delta_rate(s.metrics.disk_bytes_read, m.disk_bytes_read, SAMPLE_INTERVAL_SECS)
+        let disk_write_rate = byte_delta_rate(s.metrics.disk_bytes_write, m.disk_bytes_write, SAMPLE_INTERVAL_SECS)
+        let has_prev = s.metrics_ok
         s.metrics = move m
         s.metrics_ok = true
         if s.history.len() >= 60 { s.history = s.history.slice(1, s.history.len()) }
-        s.history.push(Sample { cpu: s.metrics.cpu, memory: s.metrics.memory_percent })
+        s.history.push(Sample {
+            cpu: s.metrics.cpu
+            cpu_user: s.metrics.cpu_user
+            cpu_sys: s.metrics.cpu_sys
+            memory: s.metrics.memory_percent
+            net_in_rate: if has_prev { net_in_rate } else { 0.0 }
+            net_out_rate: if has_prev { net_out_rate } else { 0.0 }
+            disk_read_rate: if has_prev { disk_read_rate } else { 0.0 }
+            disk_write_rate: if has_prev { disk_write_rate } else { 0.0 }
+        })
     } else {
         s.metrics_ok = false
     }

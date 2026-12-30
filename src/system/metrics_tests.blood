@@ -18,3 +18,53 @@ test "group memory formatting uses readable units" {
     assert format_memory(1048576) == "1.0 GB"
     assert format_memory(4096) == "4.0 MB"
 }
+
+test "parse_metrics extracts full macOS top snapshot" {
+    let raw = """
+Processes: 838 total, 3 running, 835 sleeping, 3859 threads
+Load Avg: 3.07, 2.54, 2.40
+CPU usage: 5.47% user, 8.64% sys, 85.87% idle
+PhysMem: 32G used (4482M wired, 0B compressor), 15G unused.
+VM: 400T vsize, 57G framework vsize, 12(4) swapins, 5(1) swapouts.
+Networks: packets: 3656242/4171M in, 1049505/379M out.
+Disks: 1689622/29G read, 2331704/39G written.
+"""
+    let m = parse_metrics(raw)
+    assert percent(m.cpu_user) == "5.5%"
+    assert percent(m.cpu_sys) == "8.6%"
+    assert percent(m.cpu) == "14.1%"
+    assert m.proc_total == .Some(838)
+    assert m.proc_running == .Some(3)
+    assert m.proc_sleeping == .Some(835)
+    assert m.thread_total == .Some(3859)
+    assert m.load_1m == .Some(3.07)
+    assert m.load_5m == .Some(2.54)
+    assert m.load_15m == .Some(2.40)
+    assert m.swap_ins == .Some(12)
+    assert m.swap_outs == .Some(5)
+    assert m.mem_wired_bytes.is_some()
+    assert m.mem_compressed_bytes == .Some(0.0)
+    assert m.net_packets_in == .Some(3656242)
+    assert m.net_packets_out == .Some(1049505)
+    assert m.net_bytes_in.is_some()
+    assert m.net_bytes_out.is_some()
+    assert m.disk_ops_read == .Some(1689622)
+    assert m.disk_ops_write == .Some(2331704)
+    assert m.disk_bytes_read.is_some()
+    assert m.disk_bytes_write.is_some()
+}
+
+test "rate and count formatting helpers" {
+    assert format_bytes(512.0) == "512 B"
+    assert format_bytes(2048.0) == "2.0 KB"
+    assert format_bytes(5242880.0) == "5.0 MB"
+    assert format_rate(1024.0) == "1.0 KB/s"
+    assert format_count(838) == "838"
+    assert format_count(3859) == "3.9K"
+    assert format_count(3656242) == "3.7M"
+    assert format_decimal_2(3.07) == "3.07"
+    assert format_decimal_2(2.04) == "2.04"
+    assert byte_delta_rate(.Some(1000.0), .Some(4000.0), 3.0) == 1000.0
+    assert byte_delta_rate(.Some(4000.0), .Some(1000.0), 3.0) == 0.0
+    assert byte_delta_rate(.None, .Some(1000.0), 3.0) == 0.0
+}
