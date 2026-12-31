@@ -5,12 +5,10 @@ priv fn draw(_window: ui.app.Main, s: State, mut v: ui.View<Msg>) {
         v.col("root", ui.Box { h: .Fill, gap: 9.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 36.0, bottom: 12.0 } }) { mut v =>
             v.row("controls", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 if s.page == .Processes {
-                    styled_text(mut v, "page-title", "Processes", 15.0, ui.FACE_SEMIBOLD, ui.Theme.dark().text, .Hug)
-                    v.row("search-wrap", ui.Box { w: .Fill, max_w: 440.0 }) { mut v =>
+                    v.row("search-wrap", ui.Box { w: .Fill }) { mut v =>
                         ui.kit.field(mut v, "search", "Search processes", s.search, .Dark, { move change => Msg.Query(move change) })
                     }
-                    v.spacer("controls-space", .Fill, .Fixed { pt: 1.0 })
-                    ui.kit.button(mut v, "performance", "Performance", ui.kit.ButtonStyle {}, .Dark, .PageTo(.Performance))
+                    ghost_icon_button(mut v, "performance", "Performance", "chart.xyaxis.line", .Md, .PageTo(.Performance))
                 } else {
                     ghost_icon_button(mut v, "processes", "Back to processes", "chevron.left", .Md, .PageTo(.Processes))
                     let title_st = v.style(ui.Style {

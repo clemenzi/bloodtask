@@ -35,3 +35,33 @@ test "termination requests require confirmation and can be cancelled" {
         assert s.status == initial_status
     }
 }
+
+priv fn test_draw_table(s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill }) { mut v => process_table(s, mut v) }
+}
+
+priv fn test_on_noop(mut _s: State, move _msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { cmds }
+
+test "process rows hover independently" {
+    let w = ui.Scene.open<Msg>(128, 820.0, 660.0)
+    let shell = ui.FakeShell {}
+    let s = State {
+        rows: [
+            Process { pid: 100, parent: 1, user: "root", cpu: 1.0, memory: 0.5, rss: 1024, status: "R", started: "10:00", path: "/usr/bin/alpha" }
+            Process { pid: 200, parent: 1, user: "root", cpu: 2.0, memory: 1.0, rss: 2048, status: "S", started: "10:00", path: "/usr/bin/beta" }
+        ]
+    }
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, test_draw_table)
+    assert w.hovered().bits == 0
+    w.input_with(mut s, .Move { x: 200.0, y: 50.0 }, test_draw_table, test_on_noop)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, test_draw_table)
+    let h1 = w.hovered().bits
+    w.input_with(mut s, .Move { x: 200.0, y: 90.0 }, test_draw_table, test_on_noop)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, test_draw_table)
+    let h2 = w.hovered().bits
+    let r1 = ui.key("root").child("table").child("proc:100").child("bg").bits
+    let r2 = ui.key("root").child("table").child("proc:200").child("bg").bits
+    assert h1 == r1 || h1 == r2
+    assert h2 == r1 || h2 == r2
+    assert h1 != h2
+}

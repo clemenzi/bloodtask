@@ -50,6 +50,7 @@ pub enum Msg {
     BackToSignals
     ConfirmSignal
     CancelSignal
+    Noop
     Quit
 }
 
@@ -151,6 +152,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.
             }
         }
         .CancelSignal => s.pending = .None
+        .Noop => {}
         .Quit => cmds.quit()
     }
 }

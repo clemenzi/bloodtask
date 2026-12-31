@@ -72,31 +72,39 @@ priv fn is_own_group(user: str, g: ProcessGroup) -> bool {
 }
 
 priv fn process_row(s: State, mut v: ui.View<Msg>, p: Process, child: bool, row_style: ui.StyleId) {
-    v.row_ix(p.pid, ui.Box { style: row_style, h: .Fixed { pt: if child { 32.0 } else { 36.0 } }, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
-        v.row("name", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
-            if child {
-                v.spacer("indent", .Fixed { pt: 31.0 }, .Fixed { pt: 1.0 })
-                v.system_symbol("branch", "arrow.turn.down.right", 12.0, 10.0, ui.FACE_REGULAR, .StyleInk)
+    v.stack("proc:${p.pid}", ui.Box { h: .Fixed { pt: if child { 32.0 } else { 36.0 } } }) { mut v =>
+        v.button_box("bg", "", .Fill, .Fill, row_style, .Noop)
+        v.row("content", ui.Box { h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
+            v.row("name", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
                 v.decorative()
-                cell(mut v, "name", p.name(), .Hug)
-            } else {
-                v.spacer("indent", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
-                process_icon(mut v, p, 25.0)
-                cell(mut v, "name", p.name(), .Hug)
+                if child {
+                    v.spacer("indent", .Fixed { pt: 31.0 }, .Fixed { pt: 1.0 })
+                    v.system_symbol("branch", "arrow.turn.down.right", 12.0, 10.0, ui.FACE_REGULAR, .StyleInk)
+                    v.decorative()
+                    cell(mut v, "name", p.name(), .Hug)
+                } else {
+                    v.spacer("indent", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
+                    process_icon(mut v, p, 25.0)
+                    cell(mut v, "name", p.name(), .Hug)
+                }
+                if is_own_process(s.user, p) { ui.kit.badge(mut v, "owner", "You", .Link, .Dark) }
             }
-            if is_own_process(s.user, p) { ui.kit.badge(mut v, "owner", "You", .Link, .Dark) }
+            v.row("values", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                v.decorative()
+                row_values(mut v, p.rss, p.cpu, "${p.pid}")
+            }
+            let target: Option<SignalTarget> = if can_signal(p, s.user) { .Some(.Process(p.identity())) } else { .None }
+            action_button(mut v, "${p.name()} (PID ${p.pid})", move target)
         }
-        row_values(mut v, p.rss, p.cpu, "${p.pid}")
-        let target: Option<SignalTarget> = if can_signal(p, s.user) { .Some(.Process(p.identity())) } else { .None }
-        action_button(mut v, "${p.name()} (PID ${p.pid})", move target)
     }
 }
 
 priv fn group_row(s: State, mut v: ui.View<Msg>, g: ProcessGroup, open: bool, row_style: ui.StyleId) {
-    v.row("app:${g.bundle}", ui.Box { style: row_style, h: .Fixed { pt: 38.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
-        v.row("group-contents", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-            v.on_click(.ToggleGroup(g.bundle.clone()))
+    v.stack("app:${g.bundle}", ui.Box { h: .Fixed { pt: 38.0 } }) { mut v =>
+        v.button_box("bg", "", .Fill, .Fill, row_style, .ToggleGroup(g.bundle.clone()))
+        v.row("content", ui.Box { h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
             v.row("name", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
+                v.decorative()
                 v.system_symbol("chevron", if open { "chevron.down" } else { "chevron.right" }, 12.0, 10.0, ui.FACE_MEDIUM, .StyleInk)
                 v.decorative()
                 process_icon(mut v, g.members[0], 25.0)
@@ -104,9 +112,12 @@ priv fn group_row(s: State, mut v: ui.View<Msg>, g: ProcessGroup, open: bool, ro
                 ui.kit.section_heading(mut v, "count", "${g.members.len()}", .Dark)
                 if is_own_group(s.user, g) { ui.kit.badge(mut v, "owner", "You", .Link, .Dark) }
             }
-            row_values(mut v, g.rss, g.cpu, "—")
+            v.row("values", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                v.decorative()
+                row_values(mut v, g.rss, g.cpu, "—")
+            }
+            action_button(mut v, "All owned processes of ${g.name}", g.signal_target(s.user))
         }
-        action_button(mut v, "All owned processes of ${g.name}", g.signal_target(s.user))
     }
 }
 
@@ -118,6 +129,13 @@ priv fn process_table(s: State, mut v: ui.View<Msg>) {
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(t.subtle.with_alpha(0.24))
         pressed_bg: .Some(t.subtle.with_alpha(0.40))
+        radius: 6.0
+        animate: true
+    })
+    let process_row_style = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(t.subtle.with_alpha(0.24))
+        pressed_bg: .Some(t.subtle.with_alpha(0.24))
         radius: 6.0
         animate: true
     })
@@ -139,12 +157,12 @@ priv fn process_table(s: State, mut v: ui.View<Msg>) {
                 group_row(s, mut v, g, open, row_style)
                 if open {
                     for p in g.members {
-                        process_row(s, mut v, p, true, row_style)
+                        process_row(s, mut v, p, true, process_row_style)
                     }
                 }
             } else {
                 let p = g.members[0]
-                process_row(s, mut v, p, false, row_style)
+                process_row(s, mut v, p, false, process_row_style)
             }
         }
     }
