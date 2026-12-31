@@ -1,5 +1,18 @@
 namespace bloodtask
 
+test "live update switch preserves paused snapshots" {
+    provide { std.sys.Process.Test } {
+        let s = State {}
+        let cmds = ui.Cmds.new<Msg>()
+        assert s.auto_refresh
+        update(mut s, .ToggleAutoRefresh, mut cmds)
+        assert !s.auto_refresh
+        update(mut s, .Tick, mut cmds)
+        assert s.rows.is_empty()
+        assert !s.metrics_ok
+    }
+}
+
 test "termination requests require confirmation and can be cancelled" {
     provide { std.sys.Process.Test } {
         let s = State {}

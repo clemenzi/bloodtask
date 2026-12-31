@@ -411,7 +411,8 @@ priv fn performance(s: State, mut v: ui.View<Msg>) {
     let inner_w = std.f32.max(200.0, v.width() - 32.0 - 20.0)
     let plot_w = std.f32.max(70.0, inner_w - 42.0)
     let half_plot_w = std.f32.max(70.0, (v.width() - 32.0 - 8.0) / 2.0 - 20.0)
-    v.scroll("performance", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+    let scroll_style = v.style(ui.Style { fade_enter: true, scroll_fade_top: 8 })
+    v.scroll("performance", ui.Box { style: scroll_style, h: .Fill, gap: 10.0 }) { mut v =>
         kpi_strip(s, mut v)
         cpu_card(s, mut v, plot_w)
         memory_card(s, mut v, plot_w)

@@ -3,27 +3,32 @@ namespace bloodtask
 priv fn draw(_window: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box.fill()) { mut v =>
         v.col("root", ui.Box { h: .Fill, gap: 9.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 36.0, bottom: 12.0 } }) { mut v =>
-            v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.row("controls", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 if s.page == .Processes {
-                    ui.kit.field(mut v, "search", "Search processes", s.search, .Dark, { move change => Msg.Query(move change) })
-                    ui.kit.button(mut v, "scope", if s.mine { "My processes" } else { "All users" }, ui.kit.ButtonStyle {}, .Dark, .Scope)
-                    ui.kit.icon_button(mut v, "performance", "Performance", "chart.xyaxis.line", .Md, .Ghost, .Dark, .PageTo(.Performance))
+                    styled_text(mut v, "page-title", "Processes", 15.0, ui.FACE_SEMIBOLD, ui.Theme.dark().text, .Hug)
+                    v.row("search-wrap", ui.Box { w: .Fill, max_w: 440.0 }) { mut v =>
+                        ui.kit.field(mut v, "search", "Search processes", s.search, .Dark, { move change => Msg.Query(move change) })
+                    }
+                    v.spacer("controls-space", .Fill, .Fixed { pt: 1.0 })
+                    ui.kit.button(mut v, "performance", "Performance", ui.kit.ButtonStyle {}, .Dark, .PageTo(.Performance))
                 } else {
-                    ui.kit.icon_button(mut v, "processes", "Back to processes", "chevron.left", .Md, .Ghost, .Dark, .PageTo(.Processes))
+                    ghost_icon_button(mut v, "processes", "Back to processes", "chevron.left", .Md, .PageTo(.Processes))
                     let title_st = v.style(ui.Style {
                         font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
                         color: .Some(ui.Theme.dark().text)
                     })
                     v.text("page-title", "System Metrics", title_st)
-                    let badge_tone: ui.kit.BadgeTone = if s.metrics_ok { .Ok } else { .Warn }
-                    let badge_label = if s.metrics_ok { "Live" } else { "Offline" }
+                    let badge_tone: ui.kit.BadgeTone = if s.metrics_ok && s.auto_refresh { .Ok } else { .Warn }
+                    let badge_label = if !s.metrics_ok { "Offline" } else if s.auto_refresh { "Live" } else { "Paused" }
                     ui.kit.badge(mut v, "live-badge", badge_label, badge_tone, .Dark)
                     v.spacer("space", .Fill, .Fixed { pt: 1.0 })
                     let meta_st = v.style(ui.Style {
                         font: ui.Font.sized(11.0, ui.FACE_REGULAR)
                         color: .Some(ui.Theme.dark().muted)
                     })
-                    v.text("sample-info", "${s.history.len()}/60 samples · 3s interval", meta_st)
+                    let sample_detail = if s.auto_refresh { "3s interval" } else { "updates paused" }
+                    v.text("sample-info", "${s.history.len()}/60 samples · $sample_detail", meta_st)
+                    ui.kit.switch_compact(mut v, "auto-refresh", "Live updates", s.auto_refresh, .ToggleAutoRefresh, .Dark)
                 }
             }
             if s.page == .Processes { process_table(s, mut v) } else { performance(s, mut v) }
@@ -54,9 +59,10 @@ priv fn action_menu_row(mut v: ui.View<Msg>, action: ProcessAction) {
         let st = v.style(ui.Style {
             bg: .Some(ui.Color.clear())
             hover_bg: .Some(t.border)
-            pressed_bg: .Some(t.subtle.with_alpha(0.30))
+            pressed_bg: .Some(t.subtle.with_alpha(0.55))
             radius: 5.0
             focus_for: owner
+            animate: true
         })
         v.button_box("button", "", .Fill, .Fill, st, .ChooseSignal(action))
         v.describe_label(action.label())
@@ -78,14 +84,14 @@ priv fn process_actions(mut v: ui.View<Msg>, request: SignalRequest) {
             styled_text(mut v, "target", request.description, 14.0, ui.FACE_MEDIUM, t.text, .Fill)
             styled_text(mut v, "effect", action.detail(), 13.0, ui.FACE_REGULAR, t.muted, .Fill)
             v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                ui.kit.button(mut v, "back", "Back", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .BackToSignals)
+                ghost_button(mut v, "back", "Back", .BackToSignals)
                 ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, .Dark, .CancelSignal)
                 let kind: ui.kit.ButtonKind = if destructive { .Danger } else { .Primary }
                 ui.kit.button(mut v, "confirm", action.title(), ui.kit.ButtonStyle { kind }, .Dark, .ConfirmSignal)
             }
         }
     } else {
-        let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.25)) })
+        let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.25)), fade_enter: true })
         v.stack("process-menu", ui.Box { style: scrim, h: .Fill }) { mut v =>
             v.key(.Escape, ui.Mods {}, .CancelSignal)
             v.rect("backdrop", ui.Box.fill())
@@ -102,6 +108,9 @@ priv fn process_actions(mut v: ui.View<Msg>, request: SignalRequest) {
                     shadow_blur: 20.0
                     shadow_dy: 7.0
                     shadow_alpha: 0.35
+                    fade_enter: true
+                    enter_dy: 8.0
+                    animate: true
                 })
                 v.col("menu", ui.Box { style: panel, w: .Fill, max_w: 300.0, gap: 3.0, pad: ui.Insets.all(6.0) }) { mut v =>
                     v.describe_dialog()

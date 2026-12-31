@@ -11,21 +11,47 @@ priv fn process_icon(mut v: ui.View<Msg>, p: Process, size: f32) {
     }
 }
 
-priv fn header_cell(mut v: ui.View<Msg>, s: State, key: str, title: str, w: ui.Sizing, sort: Sort) {
-    let arrow = if s.sort == sort { if s.descending { " ↓" } else { " ↑" } } else { "" }
-    v.button_box(key, "$title$arrow", w, .Fixed { pt: 30.0 }, ui.StyleId.none(), .SortBy(sort))
+priv fn header_cell(mut v: ui.View<Msg>, s: State, key: str, title: str, w: ui.Sizing, sort: Sort, align: ui.TextAlign) {
+    let t = ui.Theme.dark()
+    let selected = s.sort == sort
+    let arrow = if selected { if s.descending { " ↓" } else { " ↑" } } else { "" }
+    let ink = if selected { t.accent } else { t.muted }
+    let owner = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, align)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(t.subtle.with_alpha(0.30))
+        pressed_bg: .Some(t.subtle.with_alpha(0.50))
+        color: .Some(ink)
+        hover_color: .Some(if selected { t.accent } else { t.text })
+        pressed_color: .Some(t.accent)
+        radius: 6.0
+        pad: ui.Insets.zero()
+        focus_for: owner
+        animate: true
+    })
+    v.button_box(key, "$title$arrow", w, .Fixed { pt: 30.0 }, st, .SortBy(sort))
+    v.describe_label("Sort by $title")
+}
+
+priv fn numeric_cell(mut v: ui.View<Msg>, key: str, value: str, width: ui.Sizing) {
+    let st = v.style(ui.Style {
+        font: ui.Font { size_pt: 13.0, face: ui.FACE_TABULAR_MONO, explicit_face: true, tabular_digits: true }
+        text_align: .Some(.Right)
+    })
+    v.text_box(key, value, width, .Fixed { pt: 24.0 }, st)
 }
 
 priv fn row_values(mut v: ui.View<Msg>, rss: u64, cpu: f64, pid: str) {
-    cell(mut v, "rss", format_memory(rss), .Fixed { pt: 104.0 })
-    cell(mut v, "cpu", percent(cpu), .Fixed { pt: 84.0 })
-    cell(mut v, "pid", pid, .Fixed { pt: 74.0 })
+    numeric_cell(mut v, "rss", format_memory(rss), .Fixed { pt: 104.0 })
+    numeric_cell(mut v, "cpu", percent(cpu), .Fixed { pt: 84.0 })
+    numeric_cell(mut v, "pid", pid, .Fixed { pt: 74.0 })
 }
 
 priv fn action_button(mut v: ui.View<Msg>, description: str, move target: Option<SignalTarget>) {
     if move target is .Some(action) {
         v.row("action-slot", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
-            ui.kit.button(mut v, "actions", "⋯", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .AskSignal(SignalRequest {
+            ghost_icon_button(mut v, "actions", "Actions", "ellipsis", .Sm, .AskSignal(SignalRequest {
                 description: description.clone(), target: move action
             }))
             v.describe_label("Actions for $description")
@@ -35,19 +61,30 @@ priv fn action_button(mut v: ui.View<Msg>, description: str, move target: Option
     }
 }
 
-priv fn process_row(s: State, mut v: ui.View<Msg>, p: Process, child: bool) {
-    v.row_ix(p.pid, ui.Box { h: .Fixed { pt: if child { 32.0 } else { 36.0 } }, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
+priv fn is_own_process(user: str, p: Process) -> bool {
+    !user.is_empty() && p.user == user
+}
+
+priv fn is_own_group(user: str, g: ProcessGroup) -> bool {
+    if user.is_empty() { return false }
+    for p in g.members { if p.user != user { return false } }
+    true
+}
+
+priv fn process_row(s: State, mut v: ui.View<Msg>, p: Process, child: bool, row_style: ui.StyleId) {
+    v.row_ix(p.pid, ui.Box { style: row_style, h: .Fixed { pt: if child { 32.0 } else { 36.0 } }, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
         v.row("name", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
             if child {
                 v.spacer("indent", .Fixed { pt: 31.0 }, .Fixed { pt: 1.0 })
                 v.system_symbol("branch", "arrow.turn.down.right", 12.0, 10.0, ui.FACE_REGULAR, .StyleInk)
                 v.decorative()
-                cell(mut v, "name", p.name(), .Fill)
+                cell(mut v, "name", p.name(), .Hug)
             } else {
                 v.spacer("indent", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
                 process_icon(mut v, p, 25.0)
-                cell(mut v, "name", p.name(), .Fill)
+                cell(mut v, "name", p.name(), .Hug)
             }
+            if is_own_process(s.user, p) { ui.kit.badge(mut v, "owner", "You", .Link, .Dark) }
         }
         row_values(mut v, p.rss, p.cpu, "${p.pid}")
         let target: Option<SignalTarget> = if can_signal(p, s.user) { .Some(.Process(p.identity())) } else { .None }
@@ -55,8 +92,8 @@ priv fn process_row(s: State, mut v: ui.View<Msg>, p: Process, child: bool) {
     }
 }
 
-priv fn group_row(s: State, mut v: ui.View<Msg>, g: ProcessGroup, open: bool) {
-    v.row("app:${g.bundle}", ui.Box { h: .Fixed { pt: 38.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
+priv fn group_row(s: State, mut v: ui.View<Msg>, g: ProcessGroup, open: bool, row_style: ui.StyleId) {
+    v.row("app:${g.bundle}", ui.Box { style: row_style, h: .Fixed { pt: 38.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
         v.row("group-contents", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
             v.on_click(.ToggleGroup(g.bundle.clone()))
             v.row("name", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
@@ -65,6 +102,7 @@ priv fn group_row(s: State, mut v: ui.View<Msg>, g: ProcessGroup, open: bool) {
                 process_icon(mut v, g.members[0], 25.0)
                 v.text("app", g.name, ui.StyleId.none())
                 ui.kit.section_heading(mut v, "count", "${g.members.len()}", .Dark)
+                if is_own_group(s.user, g) { ui.kit.badge(mut v, "owner", "You", .Link, .Dark) }
             }
             row_values(mut v, g.rss, g.cpu, "—")
         }
@@ -73,32 +111,40 @@ priv fn group_row(s: State, mut v: ui.View<Msg>, g: ProcessGroup, open: bool) {
 }
 
 priv fn process_table(s: State, mut v: ui.View<Msg>) {
-    let owner = if s.mine { s.user.clone() } else { "" }
-    let rows = visible(s.rows, s.search.value, owner, s.sort, s.descending)
+    let rows = visible(s.rows, s.search.value, "", s.sort, s.descending)
     let groups = grouped(rows, s.sort, s.descending)
+    let t = ui.Theme.dark()
+    let row_style = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(t.subtle.with_alpha(0.24))
+        pressed_bg: .Some(t.subtle.with_alpha(0.40))
+        radius: 6.0
+        animate: true
+    })
+    let scroll_style = v.style(ui.Style { fade_enter: true, scroll_fade_top: 8 })
     v.row("headers", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-        header_cell(mut v, s, "name", "Process", .Fill, .Name)
-        header_cell(mut v, s, "rss", "Memory", .Fixed { pt: 104.0 }, .Rss)
-        header_cell(mut v, s, "cpu", "CPU", .Fixed { pt: 84.0 }, .Cpu)
-        header_cell(mut v, s, "pid", "PID", .Fixed { pt: 74.0 }, .Pid)
+        header_cell(mut v, s, "name", "Process", .Fill, .Name, .Left)
+        header_cell(mut v, s, "rss", "Memory", .Fixed { pt: 104.0 }, .Rss, .Right)
+        header_cell(mut v, s, "cpu", "CPU", .Fixed { pt: 84.0 }, .Cpu, .Right)
+        header_cell(mut v, s, "pid", "PID", .Fixed { pt: 74.0 }, .Pid, .Right)
         v.spacer("action-heading", .Fixed { pt: 32.0 }, .Fixed { pt: 26.0 })
     }
     ui.kit.divider_h(mut v, "header-rule", .Dark)
-    v.scroll("table", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+    v.scroll("table", ui.Box { style: scroll_style, h: .Fill, gap: 1.0 }) { mut v =>
         if rows.is_empty() { v.text("empty", "No matching processes", ui.StyleId.none()) }
         for i in 0..groups.len() {
             let g = groups[i]
             if g.members.len() > 1 {
                 let open = s.expanded.contains(g.bundle)
-                group_row(s, mut v, g, open)
+                group_row(s, mut v, g, open, row_style)
                 if open {
                     for p in g.members {
-                        process_row(s, mut v, p, true)
+                        process_row(s, mut v, p, true, row_style)
                     }
                 }
             } else {
                 let p = g.members[0]
-                process_row(s, mut v, p, false)
+                process_row(s, mut v, p, false, row_style)
             }
         }
     }
@@ -106,7 +152,10 @@ priv fn process_table(s: State, mut v: ui.View<Msg>) {
     ui.kit.divider_h(mut v, "footer-rule", .Dark)
     v.row("bottom", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
         let count = if rows.len() == s.rows.len() { "${rows.len()} processes" } else { "${rows.len()} of ${s.rows.len()} processes" }
-        ui.kit.section_heading(mut v, "count", count, .Dark)
+        v.row("summary", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            ui.kit.section_heading(mut v, "count", count, .Dark)
+            if !s.auto_refresh { ui.kit.badge(mut v, "paused", "Paused", .Warn, .Dark) }
+        }
         if !s.status.is_empty() { ui.kit.section_heading(mut v, "status", s.status, .Dark) }
         v.row("resources", ui.Box { w: .Hug, gap: 14.0, align: .Center }) { mut v =>
             stat(mut v, "cpu", "CPU", if s.metrics_ok { percent(s.metrics.cpu) } else { "—" })
