@@ -12,7 +12,7 @@ pub enum ProcessAction {
 }
 
 pub fn ProcessAction.options() -> Vec<ProcessAction> {
-    [.Quit, .Kill, .Interrupt, .Hangup, .Suspend, .Resume]
+    [.Quit, .Kill, .Suspend, .Resume, .Interrupt, .Hangup]
 }
 
 pub fn ProcessAction.signal(action: ProcessAction) -> str {

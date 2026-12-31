@@ -19,7 +19,7 @@ pub const SAMPLE_INTERVAL_SECS: f64 = 3.0
 pub struct SignalRequest {
     description: str
     target: SignalTarget
-    action: ProcessAction = .Quit
+    action: Option<ProcessAction> = .None
 }
 
 pub struct State {
@@ -47,6 +47,7 @@ pub enum Msg {
     PageTo(Page)
     AskSignal(SignalRequest)
     ChooseSignal(ProcessAction)
+    BackToSignals
     ConfirmSignal
     CancelSignal
     Quit
@@ -132,12 +133,22 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.
         }
         .ChooseSignal(action) => {
             if move std.mem.take(mut s.pending) is .Some(request) {
-                request.action = action
+                request.action = .Some(action)
+                s.pending = .Some(move request)
+            }
+        }
+        .BackToSignals => {
+            if move std.mem.take(mut s.pending) is .Some(request) {
+                request.action = .None
                 s.pending = .Some(move request)
             }
         }
         .ConfirmSignal => {
-            if move std.mem.take(mut s.pending) is .Some(request) { send_signal(mut s, request.target, request.action) }
+            if move std.mem.take(mut s.pending) is .Some(request) {
+                if request.action is .Some(action) { send_signal(mut s, request.target, action) } else {
+                    s.pending = .Some(move request)
+                }
+            }
         }
         .CancelSignal => s.pending = .None
         .Quit => cmds.quit()

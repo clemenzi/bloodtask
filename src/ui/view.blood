@@ -29,21 +29,92 @@ priv fn draw(_window: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             if s.page == .Processes { process_table(s, mut v) } else { performance(s, mut v) }
         }
         if s.pending is .Some(request) {
-            ui.kit.dialog(mut v, "process-actions", true, "Process actions", .Dark, .CancelSignal) { mut v =>
-                v.text_box("target", request.description, .Fill, .Hug, ui.StyleId.none())
-                let actions = ProcessAction.options()
-                let labels: Vec<str> = []
-                let selected: u64 = 0
-                for i in 0..actions.len() {
-                    labels.push(actions[i].label())
-                    if actions[i] == request.action { selected = i }
-                }
-                ui.kit.radio_group(mut v, "signals", labels, selected, .Dark, { i => Msg.ChooseSignal(actions[i]) })
-                v.text_box("message", request.action.detail(), .Fill, .Hug, ui.StyleId.none())
-                v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                    ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, .Dark, .CancelSignal)
-                    let kind: ui.kit.ButtonKind = if request.action == .Kill || request.action == .Quit || request.action == .Interrupt || request.action == .Hangup { .Danger } else { .Primary }
-                    ui.kit.button(mut v, "confirm", request.action.title(), ui.kit.ButtonStyle { kind }, .Dark, .ConfirmSignal)
+            process_actions(mut v, request)
+        }
+    }
+}
+
+priv fn action_icon(action: ProcessAction) -> str {
+    match action {
+        .Quit => "power"
+        .Kill => "xmark.octagon"
+        .Suspend => "pause.circle"
+        .Resume => "play.circle"
+        .Interrupt => "stop.circle"
+        .Hangup => "arrow.clockwise"
+    }
+}
+
+priv fn action_menu_row(mut v: ui.View<Msg>, action: ProcessAction) {
+    let t = ui.Theme.dark()
+    let ink = if action == .Kill { ui.Color.from_rgb(0xFB9890, 1.0) } else { t.text }
+    let key = action.signal()
+    v.stack(key, ui.Box { h: .Fixed { pt: 32.0 } }) { mut v =>
+        let owner = v.scope_id().child("button")
+        let st = v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(t.border)
+            pressed_bg: .Some(t.subtle.with_alpha(0.30))
+            radius: 5.0
+            focus_for: owner
+        })
+        v.button_box("button", "", .Fill, .Fill, st, .ChooseSignal(action))
+        v.describe_label(action.label())
+        v.row("content", ui.Box { h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", action_icon(action), 20.0, 15.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: ink })
+            styled_text(mut v, "title", action.title(), 13.0, ui.FACE_MEDIUM, ink, .Fill)
+            let signal = action.signal()
+            tabular_text(mut v, "signal", "SIG${signal[1..signal.len()]}", 11.0, t.muted, .Hug)
+        }
+    }
+}
+
+priv fn process_actions(mut v: ui.View<Msg>, request: SignalRequest) {
+    let t = ui.Theme.dark()
+    if request.action is .Some(action) {
+        let destructive = action == .Quit || action == .Kill || action == .Interrupt || action == .Hangup
+        ui.kit.dialog(mut v, "process-confirm", true, "${action.title()}?", .Dark, .CancelSignal) { mut v =>
+            styled_text(mut v, "target", request.description, 14.0, ui.FACE_MEDIUM, t.text, .Fill)
+            styled_text(mut v, "effect", action.detail(), 13.0, ui.FACE_REGULAR, t.muted, .Fill)
+            v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                ui.kit.button(mut v, "back", "Back", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .BackToSignals)
+                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, .Dark, .CancelSignal)
+                let kind: ui.kit.ButtonKind = if destructive { .Danger } else { .Primary }
+                ui.kit.button(mut v, "confirm", action.title(), ui.kit.ButtonStyle { kind }, .Dark, .ConfirmSignal)
+            }
+        }
+    } else {
+        let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.25)) })
+        v.stack("process-menu", ui.Box { style: scrim, h: .Fill }) { mut v =>
+            v.key(.Escape, ui.Mods {}, .CancelSignal)
+            v.rect("backdrop", ui.Box.fill())
+            v.on_click(.CancelSignal)
+            v.decorative()
+            v.col("center", ui.Box { h: .Fill, justify: .Center, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+                let panel = v.style(ui.Style {
+                    overlay: true
+                    blocks_input: true
+                    bg: .Some(t.surface)
+                    border: .Some(t.border)
+                    border_w: 1.0
+                    radius: 10.0
+                    shadow_blur: 20.0
+                    shadow_dy: 7.0
+                    shadow_alpha: 0.35
+                })
+                v.col("menu", ui.Box { style: panel, w: .Fill, max_w: 300.0, gap: 3.0, pad: ui.Insets.all(6.0) }) { mut v =>
+                    v.describe_dialog()
+                    v.col("target", ui.Box { gap: 4.0, pad: ui.Insets.xy(9.0, 7.0) }) { mut v =>
+                        ui.kit.section_heading(mut v, "heading", "Process actions", .Dark)
+                        styled_text(mut v, "name", request.description, 13.0, ui.FACE_SEMIBOLD, t.text, .Fill)
+                    }
+                    ui.kit.divider_h(mut v, "header-rule", .Dark)
+                    let options = ProcessAction.options()
+                    for i in 0..options.len() {
+                        if i == 2 || i == 4 { ui.kit.divider_h(mut v, "rule-$i", .Dark) }
+                        action_menu_row(mut v, options[i])
+                    }
                 }
             }
         }

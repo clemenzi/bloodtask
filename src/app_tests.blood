@@ -7,11 +7,15 @@ test "termination requests require confirmation and can be cancelled" {
         let initial_status = s.status.clone()
         update(mut s, .AskSignal(SignalRequest { description: "test", target: .Process("42:test") }), mut cmds)
         assert s.pending.is_some()
+        update(mut s, .ConfirmSignal, mut cmds)
+        assert s.pending.is_some()
         assert s.status == initial_status
         update(mut s, .ChooseSignal(.Suspend), mut cmds)
         assert s.pending.is_some()
-        if s.pending is .Some(request) { assert request.action == .Suspend }
+        if s.pending is .Some(request) { assert request.action == .Some(.Suspend) }
         assert s.status == initial_status
+        update(mut s, .BackToSignals, mut cmds)
+        if s.pending is .Some(request) { assert request.action.is_none() }
         update(mut s, .CancelSignal, mut cmds)
         assert s.pending.is_none()
         update(mut s, .ConfirmSignal, mut cmds)
