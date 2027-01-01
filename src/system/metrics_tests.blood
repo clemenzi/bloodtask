@@ -56,7 +56,7 @@ Disks: 1689622/29G read, 2331704/39G written.
 
 test "rate and count formatting helpers" {
     assert format_bytes(512.0) == "512 B"
-    assert format_bytes(2027.0) == "2.0 KB"
+    assert format_bytes(2048.0) == "2.0 KB"
     assert format_bytes(5242880.0) == "5.0 MB"
     assert format_rate(1024.0) == "1.0 KB/s"
     assert format_count(838) == "838"

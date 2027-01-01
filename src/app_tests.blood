@@ -48,7 +48,7 @@ test "process rows hover independently" {
     let s = State {
         rows: [
             Process { pid: 100, parent: 1, user: "root", cpu: 1.0, memory: 0.5, rss: 1024, status: "R", started: "10:00", path: "/usr/bin/alpha" }
-            Process { pid: 200, parent: 1, user: "root", cpu: 2.0, memory: 1.0, rss: 2027, status: "S", started: "10:00", path: "/usr/bin/beta" }
+            Process { pid: 200, parent: 1, user: "root", cpu: 2.0, memory: 1.0, rss: 2048, status: "S", started: "10:00", path: "/usr/bin/beta" }
         ]
     }
     let _ = w.step_with(s, mut shell, ui.OutlineText {}, test_draw_table)
